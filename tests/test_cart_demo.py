@@ -135,3 +135,14 @@ def test_looks_blocked_detects_vercel_checkpoint():
     assert looks_blocked(429, html)
     assert looks_blocked(200, html)
     assert looks_blocked(200, "<html><body>Manga!</body></html>") is None
+
+
+def test_unexpected_browser_error_stops_cleanly(shop):
+    class Flaky(demo.DemoShop):
+        def add_to_cart(self, page, listing):
+            raise RuntimeError("Locator.click: Timeout 30000ms exceeded.\nCall log: ...")
+
+    f = Flaky(shop.cache)
+    res = run(f, plan_for(f, offers_for(f, TITLES[20:22]), 300), 300)
+    assert not res.ok
+    assert any(m.startswith("STOPPED: unexpected browser error: Locator.click: Timeout") for m in res.messages)

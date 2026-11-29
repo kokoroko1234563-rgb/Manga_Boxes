@@ -177,7 +177,7 @@ Higurashi. Words it doesn't understand are logged as a warning and ignored.
 pytest -q
 ```
 
-61 tests: taste parsing, original-medium resolution, exclusions, listing matching rules, selection
+63 tests: taste parsing, original-medium resolution, exclusions, listing matching rules, selection
 (budget never exceeded, shipping and threshold handling, omnibus preference,
 starter-first, volume caps, seeding, per-seller shipping and choosing one
 seller's collection over scattered cheaper copies, condition and missing-ISBN rules), and Playwright integration tests against

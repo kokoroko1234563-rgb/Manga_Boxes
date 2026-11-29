@@ -81,6 +81,11 @@ SCHEMA_STOCK = {
 }
 PAYMENT_HOSTS = re.compile(r"(^|\.)(qliro\.com|klarna\.com|klarnaservices\.com|swish\.nu|getswish\.se|adyen\.com|"
                            r"nets\.eu|dibspayment\.eu|svea\.com|stripe\.com|paypal\.com|walleypay\.com)$", re.I)
+# Cookie-consent provider. Its overlay blocks clicks; mangabox does not answer the
+# consent question for you, it just does not load the dialog while it drives the
+# browser (the site works without it). After hand-over the page is reloaded and the
+# dialog appears normally, for you to answer.
+CONSENT_HOSTS = re.compile(r"(^|\.)(cookiebot\.com|cookiebot\.eu)$", re.I)
 ORDERISH = re.compile(r"order|purchase|payment|pay\b|complete|place|submit|finali[sz]e|confirm", re.I)
 
 
@@ -236,7 +241,10 @@ class SFBokShop(Shop):
         return method.upper() != "GET" and bool(ORDERISH.search(urlparse(url).path))
 
     def skip_during_automation(self, request) -> bool:
-        # Next.js link prefetches (?_rsc=) and images are not needed to fill the cart.
+        # Next.js link prefetches (?_rsc=) and images are not needed to fill the cart;
+        # the cookie-consent dialog is left for you to answer after hand-over.
+        if CONSENT_HOSTS.search(urlparse(request.url).hostname or ""):
+            return True
         return "_rsc=" in request.url or request.resource_type in ("image", "media", "font")
 
     def handover(self, page) -> None:
@@ -276,9 +284,13 @@ class SFBokShop(Shop):
                                         page.url) from None
                 log.info("Add-to-cart click had no effect yet; retrying once")
                 page.wait_for_timeout(2000)
+        # Close the drawer if possible; not required, the next step navigates anyway.
         cont = page.get_by_role("button", name=SEL["continue_shopping"])
-        if cont.count():
-            cont.first.click()
+        try:
+            if cont.count():
+                cont.first.click(timeout=3000)
+        except Exception:  # noqa: BLE001
+            page.keyboard.press("Escape")
         return True
 
     @staticmethod

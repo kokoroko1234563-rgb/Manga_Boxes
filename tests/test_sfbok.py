@@ -81,6 +81,20 @@ def test_payment_guard_rules():
     assert s.is_forbidden("https://www.sfbok.se/api/backend/checkoutCompletePayment", "POST")
 
 
+def test_consent_dialog_and_prefetch_skipped_only_during_automation():
+    s = SFBokShop.__new__(SFBokShop)
+
+    class Req:
+        def __init__(self, url, rtype="script"):
+            self.url, self.resource_type = url, rtype
+
+    assert s.skip_during_automation(Req("https://consent.cookiebot.com/uc.js"))
+    assert s.skip_during_automation(Req("https://consentcdn.cookiebot.com/consentconfig/x/settings.json"))
+    assert s.skip_during_automation(Req("https://www.sfbok.se/sv/x?_rsc=abc", "fetch"))
+    assert not s.skip_during_automation(Req("https://www.sfbok.se/sv/betala", "document"))
+    assert not s.skip_during_automation(Req("https://www.sfbok.se/api/backend/cartCalculate", "fetch"))
+
+
 def test_shipping_rule():
     s = SFBokShop.__new__(SFBokShop)
     mk = lambda p: Listing(shop="sfbok", title="x", price_sek=p, url="u")

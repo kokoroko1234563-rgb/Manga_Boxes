@@ -140,6 +140,10 @@ def fill_cart(shop: Shop, plan: Plan, shipping: ShippingFn, budget: float, *, he
             result.messages.append(f"STOPPED: {e}")
         except SelectorError as e:
             result.messages.append(f"STOPPED: {e}")
+        except Exception as e:  # noqa: BLE001  (unexpected browser error: stop cleanly, still hand over)
+            log.exception("Unexpected error while filling the cart")
+            first = str(e).strip().splitlines()[0] if str(e).strip() else type(e).__name__
+            result.messages.append(f"STOPPED: unexpected browser error: {first} (details in the log)")
         finally:
             context.unroute("**/*")  # hand-over: the payment guard is lifted for YOU, not for mangabox
         try:
