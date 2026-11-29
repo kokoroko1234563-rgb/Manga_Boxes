@@ -193,19 +193,20 @@ def explain_leftover(plan: Plan, offers: list[tuple[Candidate, list[Listing]]], 
 
 def cmd_assist(cfg: Config, rng: random.Random, seed: int, shop_cls, open_shop: bool) -> int:
     """Assistant mode: pick series, write the browser-assistant instruction, never touch the shop."""
-    from .assist import SHOP_URLS, priority_list, render_instruction
+    from .assist import SHOP_URLS, priority_groups, render_instruction
     url = SHOP_URLS.get(shop_cls.name, shop_cls.base_url)
     print(f"Assistant mode for {shop_cls.display_name}: mangabox will NOT contact {url}.")
     taste, pool, qualified, sample, _ = get_candidates(cfg, rng)
     print(f"[1/2] AniList: {len(qualified)} qualifying series")
-    picks = priority_list(sample, cfg.budget_sek)
+    picks = priority_groups(qualified, rng, cfg.assist_series)
     if not picks:
         print("No AniList series match your taste/min_rating/exclusions. Loosen the config.")
         return 1
     text = render_instruction(cfg, picks, shop_cls.display_name, url, seed)
     cfg.assist_file.write_text(text, encoding="utf-8")
-    n_ln = sum(1 for c in picks if c.is_light_novel)
-    print(f"[2/2] Wrote the instruction for {len(picks)} series ({n_ln} light novel) to {cfg.assist_file}")
+    n_ln = sum(1 for g in picks if all(c.is_light_novel for c in g))
+    print(f"[2/2] Wrote the instruction for {len(picks)} series ({n_ln} light novel; favouring older, "
+          f"finished series that turn up second-hand) to {cfg.assist_file}")
     if cfg.hide_contents:
         print("      Note: surprise mode can't hide titles here - the assistant and you will see them while shopping.")
     print(f"""

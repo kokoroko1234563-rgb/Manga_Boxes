@@ -23,6 +23,7 @@ class Candidate(BaseModel):
     format: str | None = None  # AniList format: MANGA, ONE_SHOT or NOVEL
     source: str | None = None  # AniList source: ORIGINAL, LIGHT_NOVEL, MANGA, ...
     original_id: int | None = None  # entry in the other medium this was adapted from
+    start_year: int | None = None  # year the original Japanese release started
 
     @property
     def is_light_novel(self) -> bool:

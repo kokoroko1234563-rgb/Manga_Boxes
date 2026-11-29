@@ -114,6 +114,8 @@ def test_parse_condition_is_conservative():
     assert parse_condition("Nyskick") == Condition.MINIMAL_WEAR
     assert parse_condition("Som ny, oläst") == Condition.MINIMAL_WEAR
     assert parse_condition("Mycket gott skick") == Condition.VERY_GOOD
+    assert parse_condition("Nära nyskick") == Condition.MINIMAL_WEAR      # seen on Bokbörsen
+    assert parse_condition("Varsamt läst") == Condition.VERY_GOOD         # seen on Bokbörsen
     assert parse_condition("Gott skick, lätt slitage") == Condition.GOOD
     assert parse_condition("Slitet omslag") == Condition.ACCEPTABLE
     assert parse_condition("okänt") is None

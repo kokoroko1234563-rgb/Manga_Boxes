@@ -134,9 +134,13 @@ watch:
 mangabox --shop bokborsen --budget 700 run          # add --open to also open bokborsen.se
 ```
 
-1. mangabox picks a priority list of series from AniList as usual: your
-   taste, `min_rating`, exclusions and original medium (light novel or manga).
-   It sends no requests to Bokbörsen.
+1. mangabox picks a priority list of about 40 series (`assist_series`) from
+   AniList: your taste, `min_rating`, exclusions and original medium (light
+   novel or manga). It sends no requests to Bokbörsen. Because it's a
+   second-hand market, the list favours series that are likely to turn up
+   there: older, finished and widely read ones. Recent series rarely do. Arcs
+   of one story (*Higurashi*, *Umineko*) are grouped into one entry, where
+   volume 1 of any arc counts.
 2. It writes `bokborsen_assistant.txt`, an instruction containing:
    - the series list, with titles to search for and which medium to buy;
    - your budget, with each seller's shipping counted once per seller;
@@ -144,6 +148,8 @@ mangabox --shop bokborsen --budget 700 run          # add --open to also open bo
    - your `min_condition`, described in words (the default `minimal_wear`
      means like new, skipping anything that mentions wear);
    - a preference for sellers who have several of the books;
+   - where to look: English manga is under *Böcker*, not *Serier*, and
+     searching publisher names (Yen Press, Viz, Tokyopop…) shows what's for sale;
    - hard rules: never log in or enter details, never click pay or order,
      stop at the cart, and stop immediately at any CAPTCHA or bot check.
 3. Open Bokbörsen in Chrome, open **Claude in Chrome** and paste the file's
@@ -208,7 +214,7 @@ assisted browsing is fine with them.
 pytest -q
 ```
 
-70 tests: taste parsing, assistant-mode instructions, original-medium resolution, exclusions, listing matching rules, selection
+72 tests: taste parsing, assistant-mode instructions, original-medium resolution, exclusions, listing matching rules, selection
 (budget never exceeded, shipping and threshold handling, omnibus preference,
 starter-first, volume caps, seeding, per-seller shipping and choosing one
 seller's collection over scattered cheaper copies, condition and missing-ISBN rules), and Playwright integration tests against

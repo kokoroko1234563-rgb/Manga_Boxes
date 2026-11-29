@@ -33,6 +33,7 @@ MEDIA_FIELDS = """
       volumes
       status
       siteUrl
+      startDate { year }
       relations { edges { relationType node { id type format } } }
 """
 
@@ -209,6 +210,7 @@ def _to_candidate(m: dict) -> Candidate:
         volumes=m.get("volumes"),
         status=m.get("status"),
         site_url=m.get("siteUrl"),
+        start_year=(m.get("startDate") or {}).get("year"),
     )
 
 
