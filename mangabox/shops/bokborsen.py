@@ -1,4 +1,10 @@
-"""Bokbörsen (bokborsen.se) - NOT YET IMPLEMENTED.
+"""Bokbörsen (bokborsen.se) - ASSISTANT MODE ONLY.
+
+mangabox does not contact Bokbörsen. `mangabox --shop bokborsen run` picks the
+series and writes an instruction for a browser assistant (Claude in Chrome) that
+you run in your own browser; see mangabox/assist.py and the README.
+
+Background:
 
 Status (2026-11-29): from a cloud container, robots.txt, the homepage and a
 plain Chromium page load all got CloudFront "403 Request blocked". Per the
@@ -17,5 +23,6 @@ class BokborsenShop(UnverifiedShop):
     display_name = "Bokbörsen"
     base_url = "https://www.bokborsen.se"
     marketplace = True
+    assist_only = True
     blocker_note = ("Last attempt got CloudFront '403 Request blocked'; mangabox will stop rather than "
                     "work around it.")

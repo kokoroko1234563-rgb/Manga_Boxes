@@ -15,7 +15,7 @@ PRODUCT_URL = "https://www.sfbok.se/sv/manga/skrack-thriller/thriller-mystery/15
 
 
 def test_parse_search_cards():
-    listings, total = parse_search((FIX / "search_goodnight_punpun.html").read_text(), SEARCH_URL)
+    listings, total = parse_search((FIX / "search_goodnight_punpun.html").read_text(encoding="utf-8"), SEARCH_URL)
     assert total == 9 and len(listings) == 9
     by_id = {l.shop_id: l for l in listings}
     v1 = by_id["155190"]
@@ -29,7 +29,7 @@ def test_parse_search_cards():
 
 
 def test_preliminary_acceptance_and_store_only_editions_dropped():
-    listings, _ = parse_search((FIX / "search_goodnight_punpun.html").read_text(), SEARCH_URL)
+    listings, _ = parse_search((FIX / "search_goodnight_punpun.html").read_text(encoding="utf-8"), SEARCH_URL)
     acc = accept_listings(PUNPUN, listings, 600)
     vols = sorted(l.volume for l in acc)
     assert vols == [1, 2, 3, 4, 6, 7]      # vol 5 back-ordered; "vol. 2/3" store-only skipped
@@ -37,7 +37,7 @@ def test_preliminary_acceptance_and_store_only_editions_dropped():
 
 
 def test_parse_product_page():
-    l = enrich(parse_product((FIX / "product_goodnight_punpun_1.html").read_text(), PRODUCT_URL))
+    l = enrich(parse_product((FIX / "product_goodnight_punpun_1.html").read_text(encoding="utf-8"), PRODUCT_URL))
     assert l.verified and l.shop_id == "155190" and l.key == "155190"
     assert l.isbn == "9781421586205"
     assert l.publisher == "Viz Comics UK (GB)"
@@ -48,7 +48,7 @@ def test_parse_product_page():
 
 
 def test_unverified_listing_fails_full_check_until_details():
-    listings, _ = parse_search((FIX / "search_goodnight_punpun.html").read_text(), SEARCH_URL)
+    listings, _ = parse_search((FIX / "search_goodnight_punpun.html").read_text(encoding="utf-8"), SEARCH_URL)
     v1 = enrich(next(l for l in listings if l.shop_id == "155190"))
     assert reject_reason(PUNPUN, v1, 600, preliminary=True) is None
     assert reject_reason(PUNPUN, v1, 600) is not None  # language/publisher unknown until product page
@@ -111,7 +111,7 @@ def test_read_cart_from_real_checkout_markup():
     with sync_playwright() as p:
         b = _launch(p, headless=True)
         page = b.new_page()
-        page.set_content((FIX / "betala_one_item.html").read_text())
+        page.set_content((FIX / "betala_one_item.html").read_text(encoding="utf-8"))
         state = s.read_cart(page)
         b.close()
     assert len(state.lines) == 1

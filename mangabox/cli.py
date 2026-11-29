@@ -58,6 +58,8 @@ def build_parser() -> argparse.ArgumentParser:
     run = sub.add_parser("run", help="Full pipeline (default)")
     run.add_argument("--dry-run", action="store_true", help="Do everything except touching the cart")
     run.add_argument("--headless", action="store_true", help="Run the browser hidden (testing only)")
+    run.add_argument("--open", dest="open_shop", action="store_true",
+                     help="Assistant mode: also open the shop's home page in your normal browser")
     run.add_argument("--close-browser", action="store_true",
                      help="Close the browser at the end instead of leaving it open (testing only)")
     return p
@@ -189,8 +191,40 @@ def explain_leftover(plan: Plan, offers: list[tuple[Candidate, list[Listing]]], 
               f"would make the total {best[0]:.0f} kr incl. shipping, over the {cfg.budget_sek:.0f} kr budget.")
 
 
-def cmd_run(cfg: Config, rng: random.Random, seed: int, dry_run: bool, headless: bool, keep_open: bool) -> int:
+def cmd_assist(cfg: Config, rng: random.Random, seed: int, shop_cls, open_shop: bool) -> int:
+    """Assistant mode: pick series, write the browser-assistant instruction, never touch the shop."""
+    from .assist import SHOP_URLS, priority_list, render_instruction
+    url = SHOP_URLS.get(shop_cls.name, shop_cls.base_url)
+    print(f"Assistant mode for {shop_cls.display_name}: mangabox will NOT contact {url}.")
+    taste, pool, qualified, sample, _ = get_candidates(cfg, rng)
+    print(f"[1/2] AniList: {len(qualified)} qualifying series")
+    picks = priority_list(sample, cfg.budget_sek)
+    if not picks:
+        print("No AniList series match your taste/min_rating/exclusions. Loosen the config.")
+        return 1
+    text = render_instruction(cfg, picks, shop_cls.display_name, url, seed)
+    cfg.assist_file.write_text(text, encoding="utf-8")
+    n_ln = sum(1 for c in picks if c.is_light_novel)
+    print(f"[2/2] Wrote the instruction for {len(picks)} series ({n_ln} light novel) to {cfg.assist_file}")
+    if cfg.hide_contents:
+        print("      Note: surprise mode can't hide titles here - the assistant and you will see them while shopping.")
+    print(f"""
+Next:
+  1. Open {url} in Chrome (with the Claude in Chrome extension).
+  2. Open Claude in Chrome and paste the whole content of {cfg.assist_file}.
+  3. Watch it work. It stops at the cart (or gives you a list of links); you review and pay yourself.
+  Seed {seed} (use --seed {seed} to get the same list again).""")
+    if open_shop:
+        import webbrowser
+        webbrowser.open(url)
+    return 0
+
+
+def cmd_run(cfg: Config, rng: random.Random, seed: int, dry_run: bool, headless: bool, keep_open: bool,
+            open_shop: bool = False) -> int:
     shop_cls = get_shop_class(cfg.shop)
+    if shop_cls.assist_only:
+        return cmd_assist(cfg, rng, seed, shop_cls, open_shop)
     shop = shop_cls(DiskCache(cfg.cache_dir, f"shop_{cfg.shop}", cfg.cache_ttl_hours),
                     delay_s=cfg.request_delay_s, max_requests=cfg.max_shop_lookups + 1,
                     shipping_override=cfg.shipping)
@@ -284,7 +318,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_candidates(cfg, rng)
         return cmd_run(cfg, rng, seed, dry_run=getattr(args, "dry_run", False),
                        headless=getattr(args, "headless", False),
-                       keep_open=not getattr(args, "close_browser", False))
+                       keep_open=not getattr(args, "close_browser", False),
+                       open_shop=getattr(args, "open_shop", False))
     except NotVerifiedError as e:
         print(f"\n{e}", file=sys.stderr)
         return 3

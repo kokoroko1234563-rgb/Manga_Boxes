@@ -170,6 +170,9 @@ class Shop(ABC):
     verified: bool = False
     #: True when independent sellers each set their own shipping (e.g. Bokbörsen)
     marketplace: bool = False
+    #: True when mangabox must not automate the shop: it only prepares instructions
+    #: for a browser assistant you run yourself (see assist.py)
+    assist_only: bool = False
     #: free shipping threshold and flat shipping cost (SEK); None = unknown -> refuse to plan
     free_shipping_threshold_sek: float | None = None
     shipping_cost_sek: float | None = None

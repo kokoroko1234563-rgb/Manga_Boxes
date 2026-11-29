@@ -33,6 +33,7 @@ class Config(BaseModel):
     cache_ttl_hours: float = 24.0
     log_file: Path = Path("mangabox.log")
     reveal_file: Path = Path("reveal.txt")
+    assist_file: Path = Path("bokborsen_assistant.txt")
     headless: bool = False  # cart stage: visible browser so you can take over
     max_cart_retries: int = Field(default=4, ge=0)
     # Override/declare shop shipping: {cost_sek: 49, free_threshold_sek: 449}

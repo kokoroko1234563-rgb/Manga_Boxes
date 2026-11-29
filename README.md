@@ -13,9 +13,9 @@ can review and pay yourself.
 > | shop | status |
 > |---|---|
 > | `sfbok` (sfbok.se) | ✅ implemented and tested live |
-> | `adlibris` | ⛔ Vercel bot checkpoint (HTTP 429), not implemented |
-> | `bokus` | ⛔ Vercel bot checkpoint (HTTP 429), not implemented |
-> | `bokborsen` | ⛔ CloudFront "403 Request blocked", not implemented |
+> | `adlibris` | ⛔ Vercel bot checkpoint (HTTP 429), also from a home connection on 2026-11-29 (robots.txt); not implemented by design |
+> | `bokus` | ⛔ Vercel bot checkpoint (HTTP 429), also from a home connection on 2026-11-29 (robots.txt); not implemented by design |
+> | `bokborsen` | 🧭 **assistant mode**: mangabox picks the series and writes instructions for Claude in Chrome, which you run in your own browser ([see below](#assistant-mode-bokbörsen)); mangabox never contacts the site |
 > | `demo` | fake local shop for tests and trying the flow |
 >
 > The blocked shops may work from a home connection; see
@@ -109,7 +109,7 @@ Every step is logged to `mangabox.log`.
 | `prefer_omnibus` | use omnibus editions when a series has them |
 | `min_condition` | worst acceptable condition for second-hand copies: `new`, `minimal_wear` (default), `very_good`, `good`, `acceptable`, `poor` |
 | `hide_contents` | surprise mode: print only counts/total/average score; full list goes to `reveal.txt` |
-| `shop` | `sfbok` (working), `demo`; `adlibris`, `bokus`, `bokborsen` not implemented yet |
+| `shop` | `sfbok` (automatic), `bokborsen` (assistant mode), `demo`; `adlibris`, `bokus` blocked |
 | `shipping` | optional `{cost_sek: 49, free_threshold_sek: 449}` to set or override a shop's shipping |
 | `mainstream_popularity` | AniList popularity at which a title counts as "mainstream" (default 30000) |
 | `candidate_pool_size`, `max_shop_lookups`, `request_delay_s`, `cache_ttl_hours`, `max_cart_retries` | tuning |
@@ -122,6 +122,37 @@ Body Horror, Cyberpunk, ...; see `mangabox/taste.py`). A clause starting with
 *no / not / without / avoid / except* excludes. With the word *mainstream*,
 only popular titles are excluded, so "no mainstream shonen" drops JoJo but keeps
 Higurashi. Words it doesn't understand are logged as a warning and ignored.
+
+## Assistant mode (Bokbörsen)
+
+Bokbörsen blocked automated access from a cloud server, and it's a marketplace
+with many sellers. So mangabox doesn't automate it. Instead it does the
+planning and hands the shopping to a browser assistant that **you** run and
+watch:
+
+```bash
+mangabox --shop bokborsen --budget 700 run          # add --open to also open bokborsen.se
+```
+
+1. mangabox picks a priority list of series from AniList as usual: your
+   taste, `min_rating`, exclusions and original medium (light novel or manga).
+   It sends no requests to Bokbörsen.
+2. It writes `bokborsen_assistant.txt`, an instruction containing:
+   - the series list, with titles to search for and which medium to buy;
+   - your budget, with each seller's shipping counted once per seller;
+   - English official editions only, and no bootlegs;
+   - your `min_condition`, described in words (the default `minimal_wear`
+     means like new, skipping anything that mentions wear);
+   - a preference for sellers who have several of the books;
+   - hard rules: never log in or enter details, never click pay or order,
+     stop at the cart, and stop immediately at any CAPTCHA or bot check.
+3. Open Bokbörsen in Chrome, open **Claude in Chrome** and paste the file's
+   contents. Watch it work. It stops at the cart, or gives you a table of
+   links if the cart needs an account, and you review and pay yourself.
+
+Surprise mode can't hide titles here, because you'll see them while the
+assistant shops. Check Bokbörsen's terms yourself if you're unsure whether
+assisted browsing is fine with them.
 
 ## Pipeline
 
@@ -177,7 +208,7 @@ Higurashi. Words it doesn't understand are logged as a warning and ignored.
 pytest -q
 ```
 
-65 tests: taste parsing, original-medium resolution, exclusions, listing matching rules, selection
+70 tests: taste parsing, assistant-mode instructions, original-medium resolution, exclusions, listing matching rules, selection
 (budget never exceeded, shipping and threshold handling, omnibus preference,
 starter-first, volume caps, seeding, per-seller shipping and choosing one
 seller's collection over scattered cheaper copies, condition and missing-ISBN rules), and Playwright integration tests against
