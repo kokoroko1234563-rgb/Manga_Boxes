@@ -1,0 +1,18 @@
+# mangabox configuration. Copy to config.yaml and edit.
+budget_sek: 600                 # total INCLUDING shipping
+taste: "seinen, horror, mystery; no mainstream shonen"
+exclude_series:                 # series you already own
+  - Berserk
+  - Uzumaki
+language: English               # English only
+min_rating: 70                  # AniList average score, 0-100
+max_volumes_per_series: 10      # max volumes bought from any one series
+prefer_omnibus: true
+hide_contents: false            # true = surprise mode, full list goes to reveal.txt
+shop: adlibris                  # adlibris | bokus
+
+# Optional advanced settings
+# candidate_pool_size: 40       # AniList series sampled per run
+# max_shop_lookups: 12          # cap on shop searches per run
+# request_delay_s: 3.0          # min delay between shop requests
+# cache_ttl_hours: 24

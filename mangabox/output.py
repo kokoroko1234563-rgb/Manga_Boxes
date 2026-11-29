@@ -1,0 +1,47 @@
+"""Stage 5: summaries (normal and surprise mode) and reveal.txt."""
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+
+from .models import Plan
+
+
+def _lines(plan: Plan) -> list[str]:
+    out = []
+    for p in plan.picks:
+        l, c = p.listing, p.candidate
+        kind = f"omnibus ({l.volumes_covered} vols)" if l.is_omnibus else ("box set" if l.is_box_set else "single")
+        vol = f"vol {l.volume}" if l.volume else "one-shot"
+        out.append(f"  {l.price_sek:>7.2f} kr  {l.title[:58]:<58} [{vol}, {kind}]  AniList {c.average_score}  ISBN {l.isbn}")
+    return out
+
+
+def full_summary(plan: Plan, shop_name: str, header: str) -> str:
+    n_series = len({p.candidate.anilist_id for p in plan.picks})
+    vols = sum(p.listing.volumes_covered for p in plan.picks)
+    rows = [header, f"Shop: {shop_name}", *_lines(plan), "  " + "-" * 70,
+            f"  {plan.items_total:>7.2f} kr  items ({len(plan.picks)} books, {vols} volumes, {n_series} series)",
+            f"  {plan.shipping:>7.2f} kr  shipping",
+            f"  {plan.grand_total:>7.2f} kr  TOTAL   (budget {plan.budget:.2f} kr, left {plan.budget - plan.grand_total:.2f} kr)",
+            f"  Average AniList score: {plan.average_rating}"]
+    return "\n".join(rows)
+
+
+def hidden_summary(plan: Plan, shop_name: str, header: str, reveal_path: Path) -> str:
+    n_series = len({p.candidate.anilist_id for p in plan.picks})
+    vols = sum(p.listing.volumes_covered for p in plan.picks)
+    return "\n".join([
+        header, f"Shop: {shop_name}",
+        f"  {len(plan.picks)} books from {n_series} series ({vols} volumes)",
+        f"  Total {plan.grand_total:.2f} kr incl. {plan.shipping:.2f} kr shipping (budget {plan.budget:.2f} kr)",
+        f"  Average AniList score: {plan.average_rating}",
+        f"  The contents are hidden. Open {reveal_path} when you want the surprise spoiled.",
+        "  (Note: the shop's cart page itself will show the titles.)",
+    ])
+
+
+def write_reveal(plan: Plan, shop_name: str, path: Path, seed: int) -> None:
+    text = full_summary(plan, shop_name, f"mangabox reveal - {datetime.now():%Y-%m-%d %H:%M} - seed {seed}")
+    links = "\n".join(f"  {p.listing.title}: {p.listing.url}  (AniList: {p.candidate.site_url})" for p in plan.picks)
+    path.write_text(text + "\n\nLinks:\n" + links + "\n", encoding="utf-8")

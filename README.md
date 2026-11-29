@@ -1,0 +1,179 @@
+# mangabox
+
+A mystery manga box builder. It picks a random but well-rated selection of
+**English** manga that fits your **budget (SEK, shipping included)** and taste,
+puts it in a Swedish online bookstore's cart, and **stops at the cart** so you
+can review and pay yourself.
+
+> **Status:** the pipeline, selection logic, cart automation and a local demo
+> shop are complete and tested. **No real shop is implemented yet.** Adlibris,
+> Bokus and Science Fiction Bokhandeln are registered but refuse to run until
+> their selectors have been written from their real pages. From a cloud
+> server, Adlibris answered every request (including `robots.txt`) with a
+> Vercel bot checkpoint, so it has to be inspected from a home connection.
+> See [Adding or finishing a shop](#adding-or-finishing-a-shop).
+
+## Hard safety rules (built in)
+
+- Never enters payment or login details, never clicks "place order"/"pay", and
+  never stores card or login data. The browser uses a fresh temporary profile.
+- **Payment guard:** while mangabox drives the browser, any request to the
+  shop's payment or order-confirmation URLs is aborted. The guard is lifted only
+  when the browser is handed over to you.
+- Light traffic: robots.txt is checked before every fetch, there's a minimum
+  delay between requests (`request_delay_s`, default 3 s), a hard cap on page
+  loads per run (`max_shop_lookups`), and results are cached on disk.
+- If a site shows a bot check, CAPTCHA or rate limit, mangabox **stops and tells
+  you**. It never tries to get around it.
+
+## Setup
+
+```bash
+python -m venv .venv
+```
+
+```bash
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+```
+
+```bash
+pip install -e ".[test]"
+```
+
+```bash
+playwright install chromium
+```
+
+```bash
+cp config.example.yaml config.yaml
+```
+
+To use an existing Chrome/Chromium binary instead, set `MANGABOX_CHROMIUM=/path/to/chrome`.
+
+## Usage
+
+```bash
+mangabox candidates                       # stage 1 only: show AniList picks
+```
+
+```bash
+mangabox run --dry-run                    # everything except the cart; prints what it would buy
+```
+
+```bash
+mangabox run                              # fill the cart, then leave the browser open at the cart
+```
+
+```bash
+mangabox --seed 1234 --budget 800 --hide run --dry-run   # CLI overrides config.yaml
+```
+
+```bash
+mangabox --shop demo run                  # try the whole flow on the fake local demo shop
+```
+
+Global options (they go **before** the command): `-c/--config`, `--seed`,
+`--budget`, `--taste`, `--exclude` (repeatable), `--min-rating`,
+`--max-volumes`, `--omnibus/--no-omnibus`, `--hide/--no-hide`, `--shop`, `-v`.
+`run` options: `--dry-run`, `--headless` and `--close-browser` (the last two
+are for testing).
+
+Exit codes: 0 ok · 1 nothing suitable/cart not verified · 2 config error ·
+3 shop not implemented · 4 blocked by bot check · 5 selector failed ·
+6 robots.txt disallows · 7 other shop error.
+
+Every step is logged to `mangabox.log`.
+
+## Configuration (`config.yaml`)
+
+| key | meaning |
+|---|---|
+| `budget_sek` | total budget **including shipping** |
+| `taste` | free text, e.g. `"seinen, horror, mystery; no mainstream shonen"` |
+| `exclude_series` | series you already own (exact title, or "Title: subtitle") |
+| `language` | English only |
+| `min_rating` | minimum AniList average score (default 70) |
+| `max_volumes_per_series` | max volumes bought from any one series (default 10) |
+| `prefer_omnibus` | use omnibus editions when a series has them |
+| `hide_contents` | surprise mode: print only counts/total/average score; full list goes to `reveal.txt` |
+| `shop` | `adlibris` \| `bokus` \| `sfbok` \| `demo` |
+| `shipping` | optional `{cost_sek: 49, free_threshold_sek: 449}` to set or override a shop's shipping |
+| `mainstream_popularity` | AniList popularity at which a title counts as "mainstream" (default 30000) |
+| `candidate_pool_size`, `max_shop_lookups`, `request_delay_s`, `cache_ttl_hours`, `max_cart_retries` | tuning |
+
+### How taste text is read
+
+Clauses are split on `;`, `,`, newlines and "and". Known words map to AniList
+genres (Horror, Mystery, Psychological, ...) and tags (Seinen, Josei, Shounen,
+Body Horror, Cyberpunk, ...; see `mangabox/taste.py`). A clause starting with
+*no / not / without / avoid / except* excludes. With the word *mainstream*,
+only popular titles are excluded, so "no mainstream shonen" drops JoJo but keeps
+Higurashi. Words it doesn't understand are logged as a warning and ignored.
+
+## Pipeline
+
+1. **Candidates** (`anilist.py`): one AniList GraphQL query per taste genre/tag
+   (2 pages each, cached), filtered by `min_rating`, your owned series and the
+   mainstream rule, then a weighted random sample (`--seed` makes it repeatable).
+2. **Shop lookup** (`shops/*`, `matching.py`): each sampled series is searched
+   at the shop until there's enough variety. The shop only *extracts* listings;
+   `matching.py` accepts a listing only if it is in stock, English, a print
+   edition, has a valid ISBN, comes from a known licensed English publisher
+   (otherwise it's a possible bootleg), isn't a light novel, has a title that
+   starts with the series title, and has a clear volume number. Box sets need to
+   be affordable.
+3. **Selection** (`selector.py`): each series gets a track of consecutive
+   volumes starting at vol 1 / omnibus 1. Series without a starter in stock are
+   skipped. A randomised greedy (repeated 300×) adds starters, then extends
+   series by best price per volume, recomputing shipping against the
+   free-shipping threshold at every step. The kept plan is the best by
+   budget use, then number of series, then number of volumes.
+4. **Cart** (`cart.py`): Playwright adds each item, opens the cart, and reads
+   the lines and total back from the page. Unavailable items are dropped
+   (together with any later volumes of that series). If the page total is over
+   budget, the worst-value removable item is dropped. This repeats up to
+   `max_cart_retries` times.
+5. **Output** (`output.py`): full list, or the hidden summary plus `reveal.txt`.
+   The browser stays open at the cart until you close it.
+
+## Tests
+
+```bash
+pytest -q
+```
+
+36 tests: taste parsing, exclusions, listing matching rules, selection
+(budget never exceeded, shipping and threshold handling, omnibus preference,
+starter-first, volume caps, seeding), and Playwright integration tests against
+the demo shop (sold-out-in-cart repair, price-rise repair, payment guard,
+selector-failure reporting, bot-wall stop).
+
+## Adding or finishing a shop
+
+1. **Inspect the real pages first.** With Playwright, open the shop's search
+   results for a known manga, a product page and the cart, from a normal home
+   connection. Save the HTML. Don't guess selectors. If you get a bot check or
+   CAPTCHA, stop: that shop can't be automated.
+2. Read the shop's `robots.txt` and terms, and confirm search/product/cart
+   paths are allowed.
+3. Copy `mangabox/shops/demo.py` (the reference implementation) over the
+   placeholder, e.g. `shops/adlibris.py`:
+   - put every selector in a `SEL` dict, and wrap each page step in
+     `self.need(page, selector, "human-readable step")` so a broken selector is
+     reported by name;
+   - `search(candidate)` returns raw `Listing`s with title, ISBN, price, URL,
+     stock, language, binding and publisher. Don't filter; `matching.py` does that;
+   - `add_to_cart`, `open_cart`, `read_cart`, `remove_from_cart` work on a
+     Playwright `page`, and call `self.check_page_blocked(page, resp)` after
+     every `goto`;
+   - set `free_shipping_threshold_sek`, `shipping_cost_sek` and extend
+     `forbidden_url_patterns` with the shop's real payment/confirm URLs;
+   - set `verified = True` only after it has worked against the live site.
+4. Register the class in `mangabox/shops/__init__.py` and add its name to the
+   `shop` choices in `config.py` and `cli.py`.
+5. Run `mangabox --shop <name> run --dry-run -v` and check `mangabox.log` to see
+   why each listing was accepted or skipped.
+
+If a shop only renders search results with JavaScript, `search()` can use
+Playwright instead of `self.fetcher`. Keep the same delays, request cap and
+blocked-page checks.

@@ -1,0 +1,224 @@
+"""mangabox command-line entry point."""
+from __future__ import annotations
+
+import argparse
+import logging
+import random
+import sys
+from pathlib import Path
+
+from .anilist import AniListClient, filter_candidates, sample_candidates
+from .cache import DiskCache
+from .config import Config, load_config
+from .matching import accept_listings
+from .models import Candidate, Listing, Plan
+from .output import full_summary, hidden_summary, write_reveal
+from .selector import select
+from .shops import get_shop_class
+from .shops.base import (BlockedError, BudgetCapReached, NotVerifiedError, RobotsDisallowed, SelectorError,
+                         Shop, ShopError)
+from .taste import parse_taste
+
+log = logging.getLogger("mangabox")
+
+
+def setup_logging(log_file: Path, verbose: bool) -> None:
+    root = logging.getLogger()
+    root.setLevel(logging.DEBUG)
+    fh = logging.FileHandler(log_file, encoding="utf-8")
+    fh.setLevel(logging.DEBUG)
+    fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)-7s %(name)s: %(message)s"))
+    sh = logging.StreamHandler(sys.stderr)
+    sh.setLevel(logging.INFO if verbose else logging.WARNING)
+    sh.setFormatter(logging.Formatter("%(levelname)s: %(message)s"))
+    root.handlers[:] = [fh, sh]
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="mangabox", description="Mystery manga box builder (stops at checkout).")
+    p.add_argument("-c", "--config", type=Path, default=Path("config.yaml"))
+    p.add_argument("--seed", type=int, help="Random seed for a reproducible box")
+    p.add_argument("--budget", dest="budget_sek", type=float)
+    p.add_argument("--taste")
+    p.add_argument("--exclude", dest="exclude_series", action="append", help="Series you own (repeatable)")
+    p.add_argument("--min-rating", dest="min_rating", type=int)
+    p.add_argument("--max-volumes", dest="max_volumes_per_series", type=int)
+    p.add_argument("--omnibus", dest="prefer_omnibus", action=argparse.BooleanOptionalAction, default=None)
+    p.add_argument("--hide", dest="hide_contents", action=argparse.BooleanOptionalAction, default=None)
+    p.add_argument("--shop", choices=["adlibris", "bokus", "sfbok", "demo"])
+    p.add_argument("-v", "--verbose", action="store_true")
+    sub = p.add_subparsers(dest="command")
+    sub.add_parser("candidates", help="Stage 1 only: show AniList candidates")
+    run = sub.add_parser("run", help="Full pipeline (default)")
+    run.add_argument("--dry-run", action="store_true", help="Do everything except touching the cart")
+    run.add_argument("--headless", action="store_true", help="Run the browser hidden (testing only)")
+    run.add_argument("--close-browser", action="store_true",
+                     help="Close the browser at the end instead of leaving it open (testing only)")
+    return p
+
+
+def get_candidates(cfg: Config, rng: random.Random):
+    taste = parse_taste(cfg.taste)
+    log.info("Parsed taste: %s", taste.model_dump())
+    if taste.unknown_terms:
+        log.warning("Did not understand these taste terms (ignored): %s", taste.unknown_terms)
+    client = AniListClient(DiskCache(cfg.cache_dir, "anilist", cfg.cache_ttl_hours))
+    pool = client.fetch_pool(taste, cfg.min_rating)
+    qualified = filter_candidates(pool, taste, cfg.min_rating, cfg.exclude_series, cfg.mainstream_popularity)
+    sample = sample_candidates(qualified, cfg.candidate_pool_size, rng)
+    log.info("Candidates: pool=%d qualified=%d sampled=%d (AniList network requests: %d)",
+             len(pool), len(qualified), len(sample), client.network_requests)
+    return taste, pool, qualified, sample, client.network_requests
+
+
+def cmd_candidates(cfg: Config, rng: random.Random) -> int:
+    taste, pool, qualified, sample, reqs = get_candidates(cfg, rng)
+    print(f"Taste -> genres {taste.include_genres}, tags {taste.include_tags}")
+    print(f"         exclude {taste.exclude_genres + taste.exclude_tags}, exclude-if-mainstream {taste.exclude_if_mainstream}")
+    print(f"AniList: {len(pool)} series fetched ({reqs} network requests, rest cached), "
+          f"{len(qualified)} pass filters, {len(sample)} sampled\n")
+    for c in sample:
+        vols = c.volumes if c.volumes else "?"
+        labels = ", ".join([*c.genres[:3], *[t for t in c.tags if t in ("Seinen", "Josei", "Shounen", "Shoujo")]])
+        print(f"  {c.average_score:>3}  {c.display_title[:48]:<48} vols:{vols!s:<4} pop:{c.popularity:<7} {labels}")
+    return 0
+
+
+def lookup_offers(shop: Shop, cfg: Config, sample: list[Candidate]) -> list[tuple[Candidate, list[Listing]]]:
+    """Stage 2: search the shop for each sampled series until there is enough to fill the budget."""
+    offers: list[tuple[Candidate, list[Listing]]] = []
+    stock_value = 0.0
+    want_series = max(3, int(cfg.budget_sek // 150) + 1)  # enough variety to pick from
+    for cand in sample:
+        if len(offers) >= want_series and stock_value >= cfg.budget_sek * 1.5:
+            log.info("Enough offers found; stopping shop lookups early")
+            break
+        log.info("Shop lookup: %s", cand.display_title)
+        try:
+            raw = shop.search(cand)
+        except BudgetCapReached:
+            log.warning("Reached max_shop_lookups (%d); continuing with what was found", cfg.max_shop_lookups)
+            break
+        accepted = accept_listings(cand, raw, cfg.budget_sek)
+        log.info("  %d raw listings, %d accepted", len(raw), len(accepted))
+        if accepted:
+            offers.append((cand, accepted))
+            stock_value += sum(l.price_sek for l in accepted[: cfg.max_volumes_per_series])
+    return offers
+
+
+def cmd_run(cfg: Config, rng: random.Random, seed: int, dry_run: bool, headless: bool, keep_open: bool) -> int:
+    shop_cls = get_shop_class(cfg.shop)
+    shop = shop_cls(DiskCache(cfg.cache_dir, f"shop_{cfg.shop}", cfg.cache_ttl_hours),
+                    delay_s=cfg.request_delay_s, max_requests=cfg.max_shop_lookups + 1,
+                    shipping_override=cfg.shipping)
+    shop.ensure_usable()  # refuses unverified shops / unknown shipping before any traffic
+    if cfg.shop == "demo":
+        print("NOTE: using the FAKE local demo shop. Titles come from AniList; prices and stock are made up.\n")
+
+    taste, pool, qualified, sample, _ = get_candidates(cfg, rng)
+    print(f"[1/5] AniList: {len(qualified)} qualifying series, sampled {len(sample)}")
+    if not sample:
+        print("No AniList series match your taste/min_rating/exclusions. Loosen the config.")
+        return 1
+
+    offers = lookup_offers(shop, cfg, sample)
+    reqs = shop.fetcher.requests_made if shop.fetcher else 0
+    print(f"[2/5] {shop.display_name}: {len(offers)} series with acceptable English print editions "
+          f"({reqs} page loads, rest cached)")
+    if not offers:
+        print("Nothing acceptable found in stock. Try another seed, a bigger pool or a different shop.")
+        return 1
+
+    plan = select(offers, cfg.budget_sek, shop.shipping_for, cfg.prefer_omnibus, cfg.max_volumes_per_series, rng)
+    print(f"[3/5] Selected {len(plan.picks)} books, planned total {plan.grand_total:.2f} kr "
+          f"(incl. {plan.shipping:.2f} kr shipping) of {cfg.budget_sek:.2f} kr")
+    if not plan.picks:
+        print("Nothing fits the budget (remember shipping is included).")
+        return 1
+
+    if dry_run:
+        print("[4/5] DRY RUN: cart not touched.")
+        report(plan, cfg, shop, seed, header="DRY RUN - mangabox would buy:")
+        return 0
+
+    from .cart import fill_cart
+    print("[4/5] Filling the cart in the browser...")
+
+    def on_ready(res) -> None:
+        for m in res.messages:
+            print("   - " + m)
+        report(res.plan, cfg, shop, seed, header="Cart filled and verified:" if res.ok else "Cart NOT verified:",
+               cart=res)
+
+    res = fill_cart(shop, plan, shop.shipping_for, cfg.budget_sek, headless=headless or cfg.headless,
+                    keep_open=keep_open, max_retries=cfg.max_cart_retries, delay_s=max(1.0, shop.delay_s),
+                    on_ready=on_ready)
+    return 0 if res.ok else 1
+
+
+def report(plan: Plan, cfg: Config, shop: Shop, seed: int, header: str, cart=None) -> None:
+    print("[5/5] Summary")
+    if cart is not None and cart.cart is not None and cart.cart.grand_total is not None:
+        header += f" (cart page says {cart.cart.grand_total:.2f} kr)"
+    if cart is not None and cart.blocked_requests:
+        header += f"  [payment guard blocked {len(cart.blocked_requests)} request(s)]"
+    if cfg.hide_contents:
+        write_reveal(plan, shop.display_name, cfg.reveal_file, seed)
+        print(hidden_summary(plan, shop.display_name, header, cfg.reveal_file))
+    else:
+        print(full_summary(plan, shop.display_name, header))
+    print(f"  seed {seed} (use --seed {seed} to reproduce)   log: {cfg.log_file}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    overrides = {k: getattr(args, k) for k in (
+        "budget_sek", "taste", "exclude_series", "min_rating", "max_volumes_per_series",
+        "prefer_omnibus", "hide_contents", "shop")}
+    try:
+        cfg = load_config(args.config, overrides)
+    except Exception as e:  # noqa: BLE001
+        print(f"Config error: {e}", file=sys.stderr)
+        return 2
+    setup_logging(cfg.log_file, args.verbose)
+    seed = args.seed if args.seed is not None else random.SystemRandom().randrange(1_000_000)
+    log.info("Run seed: %d", seed)
+    rng = random.Random(seed)
+    command = args.command or "run"
+    try:
+        if command == "candidates":
+            return cmd_candidates(cfg, rng)
+        return cmd_run(cfg, rng, seed, dry_run=getattr(args, "dry_run", False),
+                       headless=getattr(args, "headless", False),
+                       keep_open=not getattr(args, "close_browser", False))
+    except NotVerifiedError as e:
+        print(f"\n{e}", file=sys.stderr)
+        return 3
+    except BlockedError as e:
+        log.error("Blocked: %s", e)
+        print(f"\nSTOPPED: the shop is blocking automated access.\n  {e}\n"
+              "mangabox does not try to get around bot checks or CAPTCHAs.", file=sys.stderr)
+        return 4
+    except SelectorError as e:
+        log.error("Selector failure: %s", e)
+        print(f"\nSTOPPED: a page selector failed - the shop's HTML probably changed.\n  step: {e.step}\n"
+              f"  selector: {e.selector}\n  page: {e.url}", file=sys.stderr)
+        return 5
+    except RobotsDisallowed as e:
+        print(f"\nSTOPPED: {e}", file=sys.stderr)
+        return 6
+    except ShopError as e:
+        print(f"\nShop error: {e}", file=sys.stderr)
+        return 7
+    except KeyboardInterrupt:
+        return 130
+    except Exception as e:  # noqa: BLE001
+        log.exception("Fatal error")
+        print(f"Error: {e}  (details in {cfg.log_file})", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

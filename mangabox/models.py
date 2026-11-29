@@ -1,0 +1,81 @@
+"""Shared data models."""
+from __future__ import annotations
+
+from enum import Enum
+
+from pydantic import BaseModel, Field
+
+
+class Candidate(BaseModel):
+    """A manga series from AniList."""
+    anilist_id: int
+    title_romaji: str
+    title_english: str | None = None
+    synonyms: list[str] = Field(default_factory=list)
+    average_score: int | None = None
+    popularity: int = 0
+    genres: list[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+    volumes: int | None = None
+    status: str | None = None
+    site_url: str | None = None
+    term_hits: int = 1  # how many taste terms matched this series
+
+    @property
+    def display_title(self) -> str:
+        return self.title_english or self.title_romaji
+
+    @property
+    def all_titles(self) -> list[str]:
+        return [t for t in [self.title_english, self.title_romaji, *self.synonyms] if t]
+
+
+class Stock(str, Enum):
+    IN_STOCK = "in_stock"
+    OUT_OF_STOCK = "out_of_stock"
+    PREORDER = "preorder"
+    UNKNOWN = "unknown"
+
+
+class Listing(BaseModel):
+    """A purchasable product found at a shop."""
+    shop: str
+    title: str
+    isbn: str
+    price_sek: float
+    url: str
+    stock: Stock = Stock.UNKNOWN
+    language: str | None = None
+    binding: str | None = None  # e.g. "Häftad", "Inbunden"
+    volume: int | None = None
+    is_omnibus: bool = False
+    volumes_covered: int = 1  # omnibus 3-in-1 => 3
+    is_box_set: bool = False
+    publisher: str | None = None
+
+    @property
+    def price_per_volume(self) -> float:
+        return self.price_sek / max(1, self.volumes_covered)
+
+
+class Pick(BaseModel):
+    """A selected listing tied to its series."""
+    candidate: Candidate
+    listing: Listing
+    position: int = 0  # 0 = starter, 1 = next volume in the series track, ...
+
+
+class Plan(BaseModel):
+    picks: list[Pick]
+    items_total: float
+    shipping: float
+    budget: float
+
+    @property
+    def grand_total(self) -> float:
+        return round(self.items_total + self.shipping, 2)
+
+    @property
+    def average_rating(self) -> float:
+        scores = [p.candidate.average_score for p in self.picks if p.candidate.average_score]
+        return round(sum(scores) / len(scores), 1) if scores else 0.0

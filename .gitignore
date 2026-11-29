@@ -1,0 +1,8 @@
+config.yaml
+.mangabox_cache/
+mangabox.log
+reveal.txt
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.venv/
