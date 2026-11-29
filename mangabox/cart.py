@@ -31,6 +31,7 @@ class CartResult:
     cart: CartState | None = None
     messages: list[str] = field(default_factory=list)
     blocked_requests: list[str] = field(default_factory=list)
+    screenshot: str | None = None
 
 
 def _launch(p, headless: bool):
@@ -45,7 +46,8 @@ def _launch(p, headless: bool):
 
 def fill_cart(shop: Shop, plan: Plan, shipping: ShippingFn, budget: float, *, headless: bool = False,
               keep_open: bool = True, max_retries: int = 4, delay_s: float = 2.0,
-              on_ready: Callable[[CartResult], None] | None = None) -> CartResult:
+              on_ready: Callable[[CartResult], None] | None = None,
+              screenshot_path: str | None = "mangabox_cart.png") -> CartResult:
     from playwright.sync_api import sync_playwright
 
     result = CartResult(ok=False, plan=plan)
@@ -54,10 +56,12 @@ def fill_cart(shop: Shop, plan: Plan, shipping: ShippingFn, budget: float, *, he
         context = browser.new_context(locale="sv-SE")
 
         def guard(route):
-            url = route.request.url
-            if shop.is_forbidden(url):
-                log.error("PAYMENT GUARD blocked %s %s", route.request.method, url)
-                result.blocked_requests.append(url)
+            req = route.request
+            if shop.is_forbidden(req.url, req.method):
+                log.error("PAYMENT GUARD blocked %s %s", req.method, req.url)
+                result.blocked_requests.append(req.url)
+                return route.abort()
+            if shop.skip_during_automation(req):
                 return route.abort()
             return route.continue_()
 
@@ -138,6 +142,16 @@ def fill_cart(shop: Shop, plan: Plan, shipping: ShippingFn, budget: float, *, he
             result.messages.append(f"STOPPED: {e}")
         finally:
             context.unroute("**/*")  # hand-over: the payment guard is lifted for YOU, not for mangabox
+        try:
+            shop.handover(page)
+        except Exception as e:  # noqa: BLE001
+            log.warning("handover step failed: %s", e)
+        if screenshot_path:
+            try:
+                page.screenshot(path=str(screenshot_path), full_page=True)
+                result.screenshot = str(screenshot_path)
+            except Exception as e:  # noqa: BLE001
+                log.warning("could not save cart screenshot: %s", e)
         if on_ready:
             on_ready(result)
         if keep_open:

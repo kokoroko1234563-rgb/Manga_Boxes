@@ -5,14 +5,21 @@ A mystery manga box builder. It picks a random but well-rated selection of
 puts it in a Swedish online bookstore's cart, and **stops at the cart** so you
 can review and pay yourself.
 
-> **Status:** the pipeline, selection logic, cart automation and a local demo
-> shop are complete and tested. **No real shop is implemented yet.** Adlibris,
-> Bokus, Science Fiction Bokhandeln and Bokbörsen are registered but refuse to run until
-> their selectors have been written from their real pages. From a cloud
-> server, Adlibris answered every request (including `robots.txt`) with a
-> Vercel bot checkpoint and Bokbörsen with a CloudFront "403 Request blocked",
-> so they have to be inspected from a home connection.
-> See [Adding or finishing a shop](#adding-or-finishing-a-shop).
+> **Status:** **Science Fiction Bokhandeln (`sfbok`) works end to end.** On
+> 2026-11-29 live dry runs and cart runs filled a real guest cart and read the
+> checkout total back exactly as planned. The other shops are registered but
+> refuse to run, because they block automated access from a cloud server:
+>
+> | shop | status |
+> |---|---|
+> | `sfbok` (sfbok.se) | ✅ implemented and tested live |
+> | `adlibris` | ⛔ Vercel bot checkpoint (HTTP 429), not implemented |
+> | `bokus` | ⛔ Vercel bot checkpoint (HTTP 429), not implemented |
+> | `bokborsen` | ⛔ CloudFront "403 Request blocked", not implemented |
+> | `demo` | fake local shop for tests and trying the flow |
+>
+> The blocked shops may work from a home connection; see
+> [Adding or finishing a shop](#adding-or-finishing-a-shop).
 
 ## Hard safety rules (built in)
 
@@ -23,7 +30,7 @@ can review and pay yourself.
   when the browser is handed over to you.
 - Light traffic: robots.txt is checked before every fetch, there's a minimum
   delay between requests (`request_delay_s`, default 3 s), a hard cap on page
-  loads per run (`max_shop_lookups`), and results are cached on disk.
+  loads per run (`max_shop_lookups`, default 25), and results are cached on disk.
 - If a site shows a bot check, CAPTCHA or rate limit, mangabox **stops and tells
   you**. It never tries to get around it.
 
@@ -62,6 +69,10 @@ mangabox run --dry-run                    # everything except the cart; prints w
 ```
 
 ```bash
+mangabox --shop demo run                  # try the whole flow on the fake local demo shop
+```
+
+```bash
 mangabox run                              # fill the cart, then leave the browser open at the cart
 ```
 
@@ -70,7 +81,7 @@ mangabox --seed 1234 --budget 800 --hide run --dry-run   # CLI overrides config.
 ```
 
 ```bash
-mangabox --shop demo run                  # try the whole flow on the fake local demo shop
+mangabox --shop sfbok run                 # Science Fiction Bokhandeln: fills the real cart, stops at checkout
 ```
 
 Global options (they go **before** the command): `-c/--config`, `--seed`,
@@ -98,7 +109,7 @@ Every step is logged to `mangabox.log`.
 | `prefer_omnibus` | use omnibus editions when a series has them |
 | `min_condition` | worst acceptable condition for second-hand copies: `new`, `minimal_wear` (default), `very_good`, `good`, `acceptable`, `poor` |
 | `hide_contents` | surprise mode: print only counts/total/average score; full list goes to `reveal.txt` |
-| `shop` | `adlibris` \| `bokus` \| `sfbok` \| `bokborsen` \| `demo` |
+| `shop` | `sfbok` (working), `demo`; `adlibris`, `bokus`, `bokborsen` not implemented yet |
 | `shipping` | optional `{cost_sek: 49, free_threshold_sek: 449}` to set or override a shop's shipping |
 | `mainstream_popularity` | AniList popularity at which a title counts as "mainstream" (default 30000) |
 | `candidate_pool_size`, `max_shop_lookups`, `request_delay_s`, `cache_ttl_hours`, `max_cart_retries` | tuning |
@@ -118,7 +129,11 @@ Higurashi. Words it doesn't understand are logged as a warning and ignored.
    (2 pages each, cached), filtered by `min_rating`, your owned series and the
    mainstream rule, then a weighted random sample (`--seed` makes it repeatable).
 2. **Shop lookup** (`shops/*`, `matching.py`): each sampled series is searched
-   at the shop until there's enough variety. The shop only *extracts* listings;
+   at the shop until there's enough variety. If a shop's search pages lack ISBN,
+   publisher or language (sfbok), listings are first judged on what the
+   search card shows. Only the product pages of the books actually picked are
+   read afterwards, and the plan is redone if one of them fails the full rules.
+   That keeps page loads low (about 15–20 for a fresh run, near 0 when cached). The shop only *extracts* listings;
    `matching.py` accepts a listing only if it is in stock, English, a print
    edition, is at least `min_condition`, comes from a known licensed English
    publisher (otherwise it's a possible bootleg), isn't a light novel, has a title that
@@ -143,7 +158,8 @@ Higurashi. Words it doesn't understand are logged as a warning and ignored.
    budget, the worst-value removable item is dropped. This repeats up to
    `max_cart_retries` times.
 5. **Output** (`output.py`): full list, or the hidden summary plus `reveal.txt`.
-   The browser stays open at the cart until you close it.
+   A screenshot of the cart page is saved as `mangabox_cart.png`. The browser
+   stays open at the cart until you close it.
 
 ## Tests
 
@@ -151,12 +167,13 @@ Higurashi. Words it doesn't understand are logged as a warning and ignored.
 pytest -q
 ```
 
-45 tests: taste parsing, exclusions, listing matching rules, selection
+54 tests: taste parsing, exclusions, listing matching rules, selection
 (budget never exceeded, shipping and threshold handling, omnibus preference,
 starter-first, volume caps, seeding, per-seller shipping and choosing one
 seller's collection over scattered cheaper copies, condition and missing-ISBN rules), and Playwright integration tests against
 the demo shop (sold-out-in-cart repair, price-rise repair, payment guard,
-selector-failure reporting, bot-wall stop).
+selector-failure reporting, bot-wall stop), and Science Fiction Bokhandeln
+parsers and cart selectors against trimmed real pages in `tests/fixtures/sfbok`.
 
 ## Adding or finishing a shop
 
@@ -166,8 +183,9 @@ selector-failure reporting, bot-wall stop).
    CAPTCHA, stop: that shop can't be automated.
 2. Read the shop's `robots.txt` and terms, and confirm search/product/cart
    paths are allowed.
-3. Copy `mangabox/shops/demo.py` (the reference implementation) over the
-   placeholder, e.g. `shops/adlibris.py`:
+3. Copy `mangabox/shops/demo.py` (simple reference) or `mangabox/shops/sfbok.py`
+   (real-world reference: JSON-LD parsing, two-phase lookup, hydration-safe
+   add-to-cart, per-shop payment guard) over the placeholder, e.g. `shops/adlibris.py`:
    - put every selector in a `SEL` dict, and wrap each page step in
      `self.need(page, selector, "human-readable step")` so a broken selector is
      reported by name;

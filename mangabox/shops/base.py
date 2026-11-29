@@ -268,8 +268,26 @@ class Shop(ABC):
             raise SelectorError(step, selector, page.url) from e
         return loc
 
-    def is_forbidden(self, url: str) -> bool:
+    def is_forbidden(self, url: str, method: str = "GET") -> bool:
+        """True for requests that could pay for / place an order. Shops may override
+        (e.g. when the checkout *page* itself has 'betala' in its URL)."""
         return any(re.search(p, url, re.I) for p in self.forbidden_url_patterns)
+
+    def skip_during_automation(self, request) -> bool:
+        """Requests that may be dropped while mangabox drives the browser, to keep
+        traffic light (e.g. link prefetching, images). Never affects you after hand-over."""
+        return False
+
+    def handover(self, page) -> None:
+        """Called once automation has finished and the payment guard is lifted."""
+
+    # ---------- two-phase lookup ----------
+    #: True when search results lack ISBN/publisher/language and product pages must be read
+    needs_details: bool = False
+
+    def details(self, listing: Listing) -> Listing:
+        """Return the listing completed from its product page (verified=True)."""
+        return listing.model_copy(update={"verified": True})
 
     def same_site(self, url: str) -> bool:
         return urlparse(url).netloc.endswith(urlparse(self.base_url).netloc.removeprefix("www."))

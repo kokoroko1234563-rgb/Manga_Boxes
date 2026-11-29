@@ -76,6 +76,10 @@ class Listing(BaseModel):
     shop: str
     title: str
     isbn: str = ""  # may be empty on marketplaces; see matching.py for when that is acceptable
+    #: the shop's own article number, when it identifies products by that in the cart
+    shop_id: str | None = None
+    #: False while only search-card data is known; True once the product page was checked
+    verified: bool = True
     price_sek: float
     url: str
     stock: Stock = Stock.UNKNOWN
@@ -94,8 +98,8 @@ class Listing(BaseModel):
 
     @property
     def key(self) -> str:
-        """Stable identity of this offer: ISBN plus seller, or the URL when there is no ISBN."""
-        base = self.isbn or self.url
+        """Stable identity of this offer: the shop's article id, else ISBN, else URL (plus seller)."""
+        base = self.shop_id or self.isbn or self.url
         return f"{base}@{self.seller}" if self.seller else base
 
     @property

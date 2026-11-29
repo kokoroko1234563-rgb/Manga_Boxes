@@ -27,7 +27,7 @@ class Config(BaseModel):
     # Advanced knobs (optional in config.yaml)
     mainstream_popularity: int = Field(default=30_000, description="AniList popularity at/above which a title counts as mainstream")
     candidate_pool_size: int = Field(default=40, ge=1, description="How many AniList candidates to sample per run")
-    max_shop_lookups: int = Field(default=12, ge=1, description="Cap on shop searches per run (keeps traffic light)")
+    max_shop_lookups: int = Field(default=25, ge=1, description="Cap on shop page loads per run (searches + product pages); cached pages are free")
     request_delay_s: float = Field(default=3.0, ge=1.0, description="Minimum delay between requests to a shop")
     cache_dir: Path = Path(".mangabox_cache")
     cache_ttl_hours: float = 24.0

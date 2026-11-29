@@ -122,7 +122,7 @@ def enrich(listing: Listing) -> Listing:
 
 
 def reject_reason(candidate: Candidate, listing: Listing, budget_sek: float,
-                  min_condition: Condition = Condition.MINIMAL_WEAR) -> str | None:
+                  min_condition: Condition = Condition.MINIMAL_WEAR, preliminary: bool = False) -> str | None:
     """Return why a listing is rejected, or None if it is acceptable.
 
     A missing ISBN is accepted only "beyond reasonable doubt": the title must match
@@ -130,7 +130,13 @@ def reject_reason(candidate: Candidate, listing: Listing, budget_sek: float,
     and print binding must be stated, and a licensed publisher must be named
     (an ISBN-less, publisher-less copy could be a bootleg). A present but invalid
     ISBN is always rejected.
+
+    preliminary=True is used for search-card data before the product page has been
+    read: fields that are simply not known yet (ISBN, publisher, language, binding)
+    are not held against an unverified listing. The full check runs after details().
     """
+    if preliminary and not listing.verified:
+        return _preliminary_reason(candidate, listing, budget_sek, min_condition)
     title_l = f" {listing.title.lower()} "
     if listing.stock != Stock.IN_STOCK:
         return f"not in stock ({listing.stock.value})"
@@ -152,7 +158,7 @@ def reject_reason(candidate: Candidate, listing: Listing, budget_sek: float,
         return "binding unknown"
     if any(m in binding for m in NON_PRINT_BINDINGS):
         return f"not print ({listing.binding})"
-    if any(m in title_l for m in LIGHT_NOVEL_MARKERS):
+    if any(m in title_l for m in LIGHT_NOVEL_MARKERS) or "light novel" in binding:
         return "light novel, not manga"
     pub = normalize_title(listing.publisher or "")
     if not pub:
@@ -171,12 +177,24 @@ def reject_reason(candidate: Candidate, listing: Listing, budget_sek: float,
     return None
 
 
+def _preliminary_reason(candidate: Candidate, listing: Listing, budget_sek: float,
+                        min_condition: Condition) -> str | None:
+    full = listing.model_copy(update={
+        "isbn": listing.isbn or "9780306406157",        # placeholder: valid; real one checked later
+        "publisher": listing.publisher or "Viz Media",  # placeholder: real one checked later
+        "language": listing.language or "English",
+        "binding": listing.binding or "Paperback",
+        "verified": True,
+    })
+    return reject_reason(candidate, full, budget_sek, min_condition)
+
+
 def accept_listings(candidate: Candidate, listings: list[Listing], budget_sek: float,
                     min_condition: Condition = Condition.MINIMAL_WEAR) -> list[Listing]:
     accepted: dict[str, Listing] = {}
     for raw in listings:
         lst = enrich(raw)
-        why = reject_reason(candidate, lst, budget_sek, min_condition)
+        why = reject_reason(candidate, lst, budget_sek, min_condition, preliminary=True)
         if why:
             log.info("  skip %-60s %s", lst.title[:60], why)
             continue

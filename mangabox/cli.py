@@ -10,7 +10,7 @@ from pathlib import Path
 from .anilist import AniListClient, filter_candidates, sample_candidates
 from .cache import DiskCache
 from .config import Config, load_config
-from .matching import accept_listings
+from .matching import accept_listings, enrich, reject_reason
 from .models import Candidate, Listing, Plan
 from .output import full_summary, hidden_summary, write_reveal
 from .selector import select
@@ -20,6 +20,9 @@ from .shops.base import (BlockedError, BudgetCapReached, NotVerifiedError, Robot
 from .taste import parse_taste
 
 log = logging.getLogger("mangabox")
+
+#: page loads kept back for reading product pages of the picked books
+VERIFY_RESERVE = 10
 
 
 def setup_logging(log_file: Path, verbose: bool) -> None:
@@ -96,6 +99,10 @@ def lookup_offers(shop: Shop, cfg: Config, sample: list[Candidate]) -> list[tupl
         if len(offers) >= want_series and stock_value >= cfg.budget_sek * 1.5:
             log.info("Enough offers found; stopping shop lookups early")
             break
+        if shop.needs_details and shop.fetcher and \
+                shop.fetcher.requests_made >= cfg.max_shop_lookups - VERIFY_RESERVE:
+            log.info("Keeping %d page loads for checking product pages; stopping searches", VERIFY_RESERVE)
+            break
         log.info("Shop lookup: %s", cand.display_title)
         try:
             raw = shop.search(cand)
@@ -108,6 +115,44 @@ def lookup_offers(shop: Shop, cfg: Config, sample: list[Candidate]) -> list[tupl
             offers.append((cand, accepted))
             stock_value += sum(l.price_sek for l in accepted[: cfg.max_volumes_per_series])
     return offers
+
+
+def plan_and_verify(shop: Shop, cfg: Config, offers: list[tuple[Candidate, list[Listing]]],
+                    rng: random.Random, max_rounds: int = 6) -> Plan:
+    """Stage 3 (+ 2b for shops whose search pages lack ISBN/publisher/language):
+    plan, read product pages only for the picked books, drop any that fail the
+    full rules, and re-plan until every pick is verified."""
+    def plan_now() -> Plan:
+        return select(offers, cfg.budget_sek, shop.shipping_for, cfg.prefer_omnibus,
+                      cfg.max_volumes_per_series, rng)
+
+    plan = plan_now()
+    if not shop.needs_details:
+        return plan
+    for _ in range(max_rounds):
+        pending = [p for p in plan.picks if not p.listing.verified]
+        if not pending:
+            return plan
+        for pick in pending:
+            try:
+                detailed = enrich(shop.details(pick.listing))
+            except BudgetCapReached:
+                raise ShopError("Ran out of page loads while verifying picks; raise max_shop_lookups "
+                                "or run again (results are cached).") from None
+            why = reject_reason(pick.candidate, detailed, cfg.budget_sek, cfg.min_condition)
+            if why:
+                log.info("Verification rejected %s: %s", detailed.title, why)
+            for i, (cand, listings) in enumerate(offers):
+                if cand.anilist_id == pick.candidate.anilist_id:
+                    if why:
+                        new = [l for l in listings if l.key != pick.listing.key]
+                    else:
+                        new = [detailed if l.key == pick.listing.key else l for l in listings]
+                    offers[i] = (cand, new)
+        plan = plan_now()
+    if any(not p.listing.verified for p in plan.picks):
+        raise ShopError("Could not verify all picks within the allowed rounds")
+    return plan
 
 
 def cmd_run(cfg: Config, rng: random.Random, seed: int, dry_run: bool, headless: bool, keep_open: bool) -> int:
@@ -133,9 +178,11 @@ def cmd_run(cfg: Config, rng: random.Random, seed: int, dry_run: bool, headless:
         print("Nothing acceptable found in stock. Try another seed, a bigger pool or a different shop.")
         return 1
 
-    plan = select(offers, cfg.budget_sek, shop.shipping_for, cfg.prefer_omnibus, cfg.max_volumes_per_series, rng)
+    plan = plan_and_verify(shop, cfg, offers, rng)
+    reqs = shop.fetcher.requests_made if shop.fetcher else 0
     print(f"[3/5] Selected {len(plan.picks)} books, planned total {plan.grand_total:.2f} kr "
-          f"(incl. {plan.shipping:.2f} kr shipping) of {cfg.budget_sek:.2f} kr")
+          f"(incl. {plan.shipping:.2f} kr shipping) of {cfg.budget_sek:.2f} kr"
+          + (f"; product pages checked, {reqs} page loads so far" if shop.needs_details else ""))
     if not plan.picks:
         print("Nothing fits the budget (remember shipping is included).")
         return 1
@@ -172,6 +219,8 @@ def report(plan: Plan, cfg: Config, shop: Shop, seed: int, header: str, cart=Non
     else:
         print(full_summary(plan, shop.display_name, header))
     print(f"  seed {seed} (use --seed {seed} to reproduce)   log: {cfg.log_file}")
+    if cart is not None and cart.screenshot and not cfg.hide_contents:
+        print(f"  screenshot of the cart page: {cart.screenshot}")
 
 
 def main(argv: list[str] | None = None) -> int:
