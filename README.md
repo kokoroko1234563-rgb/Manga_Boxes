@@ -156,6 +156,11 @@ mangabox --shop bokborsen --budget 700 run          # add --open to also open bo
    contents. Watch it work. It stops at the cart, or gives you a table of
    links if the cart needs an account, and you review and pay yourself.
 
+First real trial (2026-11-29, 700 kr): Claude in Chrome filled the cart with
+3 first volumes (*Witch Hat Atelier* 1, *Mushishi* Collector's Edition 1,
+*Higurashi* Cotton Drifting Arc 1) from 2 sellers, 643 kr including shipping.
+It needed no login and met no bot check.
+
 Surprise mode can't hide titles here, because you'll see them while the
 assistant shops. Check Bokbörsen's terms yourself if you're unsure whether
 assisted browsing is fine with them.

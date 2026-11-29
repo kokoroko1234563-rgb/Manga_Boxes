@@ -145,8 +145,8 @@ HARD RULES (never break these):
 WHAT TO BUY
 Budget: {cfg.budget_sek:.0f} kr in total, INCLUDING shipping. Each seller charges its own shipping, so check each seller's shipping cost before adding their items, and count it once per seller.
 Only English-language, printed editions (no Swedish or other translations, no e-books or audiobooks).
-Only official editions from known English publishers (e.g. Viz, Kodansha, Yen Press, Yen On, Seven Seas, Dark Horse, Vertical, J-Novel Club, Square Enix, Tokyopop). Skip anything that looks like a bootleg or unofficial print. If the ISBN is missing, only buy it if the title, volume number, English language and publisher are all clearly stated.
-Condition: {cond}. If you are unsure about the condition, skip that copy.
+Only official editions from known English publishers (e.g. Viz, Kodansha, Yen Press, Yen On, Seven Seas, Dark Horse, Vertical, J-Novel Club, Square Enix, Tokyopop). Distributor names are fine too: "Penguin Random House" / "Penguin USA" distribute Kodansha's English books, "Simon & Schuster" distributes Viz, "Hachette" distributes Yen Press. Skip anything that looks like a bootleg or unofficial print. If the language is not stated but the ISBN belongs to the English edition (e.g. ISBN 978-1-63236..., 978-1-9753..., 978-0-7595... from Kodansha USA/Yen Press, 978-1-4215... from Viz), it counts as English. If the ISBN is missing, only buy it if the title, volume number, English language and publisher are all clearly stated.
+Condition: {cond}. "Förlagsny" (new from the publisher) is new. If you are unsure about the condition, skip that copy.
 {omnibus}
 Each series at most {cfg.max_volumes_per_series} volumes.
 

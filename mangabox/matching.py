@@ -228,6 +228,7 @@ def accept_listings(candidate: Candidate, listings: list[Listing], budget_sek: f
 # Common Swedish/English condition wording -> Condition. Shops must still check
 # which words they actually use; unknown wording on a used copy is rejected.
 CONDITION_WORDS = [
+    (("förlagsny",), Condition.NEW),  # "new from the publisher", seen on Bokbörsen
     (("ny", "new", "oläst", "unread", "nyskick", "nära nyskick", "as new", "like new", "som ny", "obegagnad"),
      Condition.MINIMAL_WEAR),
     (("mycket gott", "very good", "mycket fint", "mycket bra", "fint skick", "lätt läst", "light wear", "lätt slitage", "varsamt läst",

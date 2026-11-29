@@ -32,6 +32,7 @@ def test_instruction_contains_rules_budget_condition_and_mediums():
     assert '"Kubishime Romanticist" / "Strangulation"' in t2 and "Удушение" not in t2
     assert "1 volume in total" in text and "8 volumes in total" in text
     assert "Prefer omnibus" in text and "seed 7" in text
+    assert "Penguin Random House" in text and "Förlagsny" in text
 
 
 def test_condition_levels_change_the_guidance():
