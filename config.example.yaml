@@ -1,5 +1,5 @@
 # mangabox configuration. Copy to config.yaml and edit.
-budget_sek: 600                 # total INCLUDING shipping
+budget_sek: 700                 # total INCLUDING shipping (sfbok: free shipping from 600 kr items)
 taste: "seinen, horror, mystery; no mainstream shonen"
 exclude_series:                 # series you already own
   - Berserk

@@ -13,7 +13,7 @@ from .config import Config, load_config
 from .matching import accept_listings, enrich, reject_reason
 from .models import Candidate, Listing, Plan
 from .output import full_summary, hidden_summary, write_reveal
-from .selector import select
+from .selector import build_track, select
 from .shops import get_shop_class
 from .shops.base import (BlockedError, BudgetCapReached, NotVerifiedError, RobotsDisallowed, SelectorError,
                          Shop, ShopError)
@@ -90,31 +90,42 @@ def cmd_candidates(cfg: Config, rng: random.Random) -> int:
     return 0
 
 
-def lookup_offers(shop: Shop, cfg: Config, sample: list[Candidate]) -> list[tuple[Candidate, list[Listing]]]:
-    """Stage 2: search the shop for each sampled series until there is enough to fill the budget."""
+def lookup_offers(shop: Shop, cfg: Config, sample: list[Candidate]
+                  ) -> tuple[list[tuple[Candidate, list[Listing]]], int, bool]:
+    """Stage 2: search the shop for each sampled series until there is enough to fill the budget.
+
+    Only series that can actually start the box (vol 1 / omnibus 1 / one-shot in stock)
+    count toward "enough"; a series with only later volumes in stock cannot be used.
+    Returns (offers, number of usable series, whether the page-load limit stopped the search).
+    """
     offers: list[tuple[Candidate, list[Listing]]] = []
+    usable = 0
     stock_value = 0.0
     want_series = max(3, int(cfg.budget_sek // 150) + 1)  # enough variety to pick from
     for cand in sample:
-        if len(offers) >= want_series and stock_value >= cfg.budget_sek * 1.5:
-            log.info("Enough offers found; stopping shop lookups early")
-            break
+        if usable >= want_series and stock_value >= cfg.budget_sek * 1.5:
+            log.info("Enough usable series found; stopping shop lookups early")
+            return offers, usable, False
         if shop.needs_details and shop.fetcher and \
                 shop.fetcher.requests_made >= cfg.max_shop_lookups - VERIFY_RESERVE:
             log.info("Keeping %d page loads for checking product pages; stopping searches", VERIFY_RESERVE)
-            break
+            return offers, usable, True
         log.info("Shop lookup: %s", cand.display_title)
         try:
             raw = shop.search(cand)
         except BudgetCapReached:
             log.warning("Reached max_shop_lookups (%d); continuing with what was found", cfg.max_shop_lookups)
-            break
+            return offers, usable, True
         accepted = accept_listings(cand, raw, cfg.budget_sek, cfg.min_condition)
-        log.info("  %d raw listings, %d accepted", len(raw), len(accepted))
+        track = build_track(cand, accepted, cfg.prefer_omnibus, cfg.max_volumes_per_series) if accepted else None
+        log.info("  %d raw listings, %d accepted%s", len(raw), len(accepted),
+                 "" if track or not accepted else " (no starter volume in stock: not usable)")
         if accepted:
             offers.append((cand, accepted))
-            stock_value += sum(l.price_sek for l in accepted[: cfg.max_volumes_per_series])
-    return offers
+        if track:
+            usable += 1
+            stock_value += sum(alts[0].price_sek for alts in track.slots)
+    return offers, usable, False
 
 
 def plan_and_verify(shop: Shop, cfg: Config, offers: list[tuple[Candidate, list[Listing]]],
@@ -155,6 +166,29 @@ def plan_and_verify(shop: Shop, cfg: Config, offers: list[tuple[Candidate, list[
     return plan
 
 
+def explain_leftover(plan: Plan, offers: list[tuple[Candidate, list[Listing]]], shop: Shop, cfg: Config) -> None:
+    """When much of the budget is unused, say what the cheapest possible addition would cost."""
+    if plan.grand_total >= cfg.budget_sek * 0.75:
+        return
+    chosen = {p.listing.key for p in plan.picks}
+    taken = {}
+    for p in plan.picks:
+        taken[p.candidate.anilist_id] = max(taken.get(p.candidate.anilist_id, 0), p.listing.volume or 1)
+    best = None
+    for cand, listings in offers:
+        nxt = taken.get(cand.anilist_id, 0) + 1   # next volume of a chosen series, or vol 1 of a new one
+        for l in listings:
+            if l.key in chosen or (l.volume or 1) != nxt:
+                continue
+            basket = [p.listing for p in plan.picks] + [l]
+            total = sum(x.price_sek for x in basket) + shop.shipping_for(basket)
+            if best is None or total < best[0]:
+                best = (total, l)
+    if best and best[0] > cfg.budget_sek:
+        print(f"      Why not more: the cheapest possible addition ({best[1].title}, {best[1].price_sek:.0f} kr) "
+              f"would make the total {best[0]:.0f} kr incl. shipping, over the {cfg.budget_sek:.0f} kr budget.")
+
+
 def cmd_run(cfg: Config, rng: random.Random, seed: int, dry_run: bool, headless: bool, keep_open: bool) -> int:
     shop_cls = get_shop_class(cfg.shop)
     shop = shop_cls(DiskCache(cfg.cache_dir, f"shop_{cfg.shop}", cfg.cache_ttl_hours),
@@ -170,22 +204,29 @@ def cmd_run(cfg: Config, rng: random.Random, seed: int, dry_run: bool, headless:
         print("No AniList series match your taste/min_rating/exclusions. Loosen the config.")
         return 1
 
-    offers = lookup_offers(shop, cfg, sample)
+    offers, usable, capped = lookup_offers(shop, cfg, sample)
     reqs = shop.fetcher.requests_made if shop.fetcher else 0
-    print(f"[2/5] {shop.display_name}: {len(offers)} series with acceptable English print editions "
-          f"({reqs} page loads, rest cached)")
+    print(f"[2/5] {shop.display_name}: {usable} series with a first volume in stock "
+          f"({len(offers)} with any acceptable edition; {reqs} page loads, rest cached)")
+    want = max(3, int(cfg.budget_sek // 150) + 1)
+    if capped and usable < want:
+        print(f"      Note: the page-load limit (max_shop_lookups={cfg.max_shop_lookups}) was reached after "
+              f"finding {usable} usable series (aiming for {want}). Run again - searches are cached, so the "
+              f"next run looks at new series - or raise max_shop_lookups in config.yaml.")
     if not offers:
         print("Nothing acceptable found in stock. Try another seed, a bigger pool or a different shop.")
         return 1
 
     plan = plan_and_verify(shop, cfg, offers, rng)
     reqs = shop.fetcher.requests_made if shop.fetcher else 0
-    print(f"[3/5] Selected {len(plan.picks)} books, planned total {plan.grand_total:.2f} kr "
+    n = len(plan.picks)
+    print(f"[3/5] Selected {n} book{'s' if n != 1 else ''}, planned total {plan.grand_total:.2f} kr "
           f"(incl. {plan.shipping:.2f} kr shipping) of {cfg.budget_sek:.2f} kr"
           + (f"; product pages checked, {reqs} page loads so far" if shop.needs_details else ""))
     if not plan.picks:
         print("Nothing fits the budget (remember shipping is included).")
         return 1
+    explain_leftover(plan, offers, shop, cfg)
 
     if dry_run:
         print("[4/5] DRY RUN: cart not touched.")
