@@ -1,6 +1,6 @@
 # mangabox
 
-A mystery manga box builder. It picks a random but well-rated selection of
+A mystery manga (and light novel) box builder. It picks a random but well-rated selection of
 **English** manga that fits your **budget (SEK, shipping included)** and taste,
 puts it in a Swedish online bookstore's cart, and **stops at the cart** so you
 can review and pay yourself.
@@ -126,8 +126,15 @@ Higurashi. Words it doesn't understand are logged as a warning and ignored.
 ## Pipeline
 
 1. **Candidates** (`anilist.py`): one AniList GraphQL query per taste genre/tag
-   (2 pages each, cached), filtered by `min_rating`, your owned series and the
-   mainstream rule, then a weighted random sample (`--seed` makes it repeatable).
+   (2 pages each, cached), covering manga **and light novels**. Every series is
+   then switched to its **original medium**: a manga adapted from a light novel
+   is replaced by the light novel (*The Apothecary Diaries*, *Spice & Wolf*,
+   *Bakemonogatari*), and a novel based on a manga is replaced by the manga
+   (*Chainsaw Man: Buddy Stories* becomes *Chainsaw Man*). This uses AniList's
+   format, source and its SOURCE / ADAPTATION / PARENT links, with one extra
+   cached request. If AniList has no entry for the original, the adaptation is
+   kept. Then the list is filtered by `min_rating`, your owned series and the
+   mainstream rule, and a weighted random sample is drawn (`--seed` makes it repeatable).
 2. **Shop lookup** (`shops/*`, `matching.py`): each sampled series is searched
    at the shop until there's enough variety. If a shop's search pages lack ISBN,
    publisher or language (sfbok), listings are first judged on what the
@@ -136,7 +143,10 @@ Higurashi. Words it doesn't understand are logged as a warning and ignored.
    That keeps page loads low (about 15–20 for a fresh run, near 0 when cached). The shop only *extracts* listings;
    `matching.py` accepts a listing only if it is in stock, English, a print
    edition, is at least `min_condition`, comes from a known licensed English
-   publisher (otherwise it's a possible bootleg), isn't a light novel, has a title that
+   publisher (otherwise it's a possible bootleg), is in the series' original
+   medium (a light novel for light-novel series, detected from the title, the
+   shop's category or a novel-only imprint such as Yen On or J-Novel Club, and
+   manga otherwise), has a title that
    starts with the series title, and has a clear volume number. Box sets need to
    be affordable. An ISBN that's present must be valid. A missing ISBN is
    accepted only beyond reasonable doubt: the title, volume, English language,
@@ -167,7 +177,7 @@ Higurashi. Words it doesn't understand are logged as a warning and ignored.
 pytest -q
 ```
 
-54 tests: taste parsing, exclusions, listing matching rules, selection
+61 tests: taste parsing, original-medium resolution, exclusions, listing matching rules, selection
 (budget never exceeded, shipping and threshold handling, omnibus preference,
 starter-first, volume caps, seeding, per-seller shipping and choosing one
 seller's collection over scattered cheaper copies, condition and missing-ISBN rules), and Playwright integration tests against

@@ -12,6 +12,8 @@ def _lines(plan: Plan) -> list[str]:
     for p in plan.picks:
         l, c = p.listing, p.candidate
         kind = f"omnibus ({l.volumes_covered} vols)" if l.is_omnibus else ("box set" if l.is_box_set else "single")
+        if c.is_light_novel:
+            kind = "light novel" if kind == "single" else f"light novel {kind}"
         vol = f"vol {l.volume}" if l.volume else "one-shot"
         extra = ""
         if l.seller:
@@ -27,8 +29,10 @@ def full_summary(plan: Plan, shop_name: str, header: str) -> str:
     n_series = len({p.candidate.anilist_id for p in plan.picks})
     n_sellers = len({p.listing.seller for p in plan.picks})
     vols = sum(p.listing.volumes_covered for p in plan.picks)
+    n_ln = sum(1 for p in plan.picks if p.candidate.is_light_novel)
+    mix = f", {n_ln} light novel{'s' if n_ln != 1 else ''}" if n_ln else ""
     rows = [header, f"Shop: {shop_name}", *_lines(plan), "  " + "-" * 70,
-            f"  {plan.items_total:>7.2f} kr  items ({len(plan.picks)} books, {vols} volumes, {n_series} series)",
+            f"  {plan.items_total:>7.2f} kr  items ({len(plan.picks)} books, {vols} volumes, {n_series} series{mix})",
             f"  {plan.shipping:>7.2f} kr  shipping" + (f" ({n_sellers} sellers)" if n_sellers > 1 else ""),
             f"  {plan.grand_total:>7.2f} kr  TOTAL   (budget {plan.budget:.2f} kr, left {plan.budget - plan.grand_total:.2f} kr)",
             f"  Average AniList score: {plan.average_rating}"]

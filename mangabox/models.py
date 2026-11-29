@@ -20,6 +20,17 @@ class Candidate(BaseModel):
     status: str | None = None
     site_url: str | None = None
     term_hits: int = 1  # how many taste terms matched this series
+    format: str | None = None  # AniList format: MANGA, ONE_SHOT or NOVEL
+    source: str | None = None  # AniList source: ORIGINAL, LIGHT_NOVEL, MANGA, ...
+    original_id: int | None = None  # entry in the other medium this was adapted from
+
+    @property
+    def is_light_novel(self) -> bool:
+        return self.format == "NOVEL"
+
+    @property
+    def medium_label(self) -> str:
+        return "light novel" if self.is_light_novel else "manga"
 
     @property
     def display_title(self) -> str:

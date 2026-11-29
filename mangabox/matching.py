@@ -24,11 +24,25 @@ KNOWN_PUBLISHERS = {
     "denpa", "denpa books", "one peace books", "titan", "titan books", "titan manga", "fantagraphics",
     "fantagraphics books", "drawn and quarterly", "drawn quarterly", "last gasp", "digital manga",
     "digital manga publishing", "abrams", "abrams comicarts", "glacier bay books", "j novel club",
-    "kaiten books", "irodori comics", "star fruit books", "yen", "sublime", "airship", "tokyopop gmbh",
+    "kaiten books", "irodori comics", "star fruit books", "yen", "yen on", "sublime", "airship", "tokyopop gmbh",
+    "cross infinite world", "j novel",
     "penguin random house", "random house", "simon schuster", "hachette", "comikey",
 }
 
 LIGHT_NOVEL_MARKERS = ("light novel", "(novel)", " novel ", "yen on", "j-novel", "airship")
+# Imprints that only publish prose novels (normalized publisher names)
+LIGHT_NOVEL_PUBLISHERS = ("yen on", "j novel club", "j novel", "airship", "cross infinite world")
+
+
+def is_light_novel_listing(listing: Listing) -> bool:
+    """True when the listing is a (light) novel rather than a manga volume."""
+    title_l = f" {listing.title.lower()} "
+    if any(m in title_l for m in LIGHT_NOVEL_MARKERS):
+        return True
+    if "light novel" in (listing.binding or "").lower():
+        return True
+    pub = normalize_title(listing.publisher or "")
+    return any(pub == p or pub.startswith(p + " ") for p in LIGHT_NOVEL_PUBLISHERS)
 BOX_SET_MARKERS = ("box set", "boxed set", "box-set", "complete box", "collection set")
 NON_PRINT_BINDINGS = ("e-bok", "ebok", "e-book", "ebook", "ljudbok", "audiobook", "audio", "digital", "mp3", "cd")
 NON_ENGLISH_MARKERS = ("svenska", "swedish", "deutsch", "german", "francais", "french", "japanese", "japansk")
@@ -158,8 +172,6 @@ def reject_reason(candidate: Candidate, listing: Listing, budget_sek: float,
         return "binding unknown"
     if any(m in binding for m in NON_PRINT_BINDINGS):
         return f"not print ({listing.binding})"
-    if any(m in title_l for m in LIGHT_NOVEL_MARKERS) or "light novel" in binding:
-        return "light novel, not manga"
     pub = normalize_title(listing.publisher or "")
     if not pub:
         return "publisher unknown (can't rule out bootleg)"
@@ -167,6 +179,11 @@ def reject_reason(candidate: Candidate, listing: Listing, budget_sek: float,
         return f"publisher {listing.publisher!r} not a known licensed English publisher"
     if not title_matches(candidate, listing.title):
         return "title does not match series"
+    # Buy each series in its original medium (decided from AniList, see anilist.py)
+    if candidate.is_light_novel and not is_light_novel_listing(listing):
+        return "manga edition, but this series is originally a light novel"
+    if not candidate.is_light_novel and is_light_novel_listing(listing):
+        return "light novel, but this series is originally a manga"
     if listing.is_box_set and listing.price_sek > budget_sek * 0.6:
         return f"box set too expensive ({listing.price_sek:.0f} SEK)"
     if listing.volume is None and not listing.is_box_set and candidate.volumes != 1:
