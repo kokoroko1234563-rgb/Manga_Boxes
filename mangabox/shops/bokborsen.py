@@ -16,5 +16,6 @@ class BokborsenShop(UnverifiedShop):
     name = "bokborsen"
     display_name = "Bokbörsen"
     base_url = "https://www.bokborsen.se"
+    marketplace = True
     blocker_note = ("Last attempt got CloudFront '403 Request blocked'; mangabox will stop rather than "
                     "work around it.")

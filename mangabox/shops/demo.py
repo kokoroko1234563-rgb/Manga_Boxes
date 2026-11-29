@@ -105,7 +105,7 @@ class DemoShop(Shop):
         for row in page.locator(SEL["cart_line"]).all():
             title = row.locator(SEL["cart_line_title"]).inner_text().strip()
             state.lines.append(CartLine(
-                isbn=row.get_attribute("data-isbn"),
+                key=row.get_attribute("data-isbn"),  # demo sells everything itself: key == ISBN
                 title=title,
                 price_sek=parse_sek(row.locator(SEL["cart_line_price"]).inner_text()) or 0.0,
                 quantity=int(row.locator(SEL["cart_line_qty"]).inner_text().strip() or 1),

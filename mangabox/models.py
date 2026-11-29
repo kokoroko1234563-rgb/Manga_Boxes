@@ -37,11 +37,45 @@ class Stock(str, Enum):
     UNKNOWN = "unknown"
 
 
+class Condition(int, Enum):
+    """Physical condition, best first. Higher value = better."""
+    POOR = 1
+    ACCEPTABLE = 2      # clear wear, still complete
+    GOOD = 3            # normal reading wear
+    VERY_GOOD = 4       # light wear
+    MINIMAL_WEAR = 5    # "like new": barely handled
+    NEW = 6
+
+    @classmethod
+    def parse(cls, value: str | int | Condition) -> Condition:
+        if isinstance(value, Condition):
+            return value
+        if isinstance(value, int):
+            return cls(value)
+        key = str(value).strip().lower().replace("-", "_").replace(" ", "_")
+        aliases = {"like_new": "minimal_wear", "as_new": "minimal_wear", "light_wear": "very_good"}
+        return cls[aliases.get(key, key).upper()]
+
+
+class SellerShipping(BaseModel):
+    """Shipping rule of one marketplace seller (all SEK)."""
+    first_item: float
+    per_extra_item: float = 0.0
+    free_from: float | None = None  # seller's free-shipping threshold, if any
+
+    def cost(self, items_total: float, n_items: int) -> float:
+        if n_items <= 0:
+            return 0.0
+        if self.free_from is not None and items_total >= self.free_from:
+            return 0.0
+        return round(self.first_item + self.per_extra_item * (n_items - 1), 2)
+
+
 class Listing(BaseModel):
     """A purchasable product found at a shop."""
     shop: str
     title: str
-    isbn: str
+    isbn: str = ""  # may be empty on marketplaces; see matching.py for when that is acceptable
     price_sek: float
     url: str
     stock: Stock = Stock.UNKNOWN
@@ -52,6 +86,17 @@ class Listing(BaseModel):
     volumes_covered: int = 1  # omnibus 3-in-1 => 3
     is_box_set: bool = False
     publisher: str | None = None
+    condition: Condition = Condition.NEW
+    #: marketplace seller id; None = the shop itself sells it
+    seller: str | None = None
+    #: the seller's shipping rule (required when seller is set)
+    seller_shipping: SellerShipping | None = None
+
+    @property
+    def key(self) -> str:
+        """Stable identity of this offer: ISBN plus seller, or the URL when there is no ISBN."""
+        base = self.isbn or self.url
+        return f"{base}@{self.seller}" if self.seller else base
 
     @property
     def price_per_volume(self) -> float:

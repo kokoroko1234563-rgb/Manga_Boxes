@@ -44,6 +44,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--exclude", dest="exclude_series", action="append", help="Series you own (repeatable)")
     p.add_argument("--min-rating", dest="min_rating", type=int)
     p.add_argument("--max-volumes", dest="max_volumes_per_series", type=int)
+    p.add_argument("--min-condition", dest="min_condition",
+                   choices=["new", "minimal_wear", "very_good", "good", "acceptable", "poor"])
     p.add_argument("--omnibus", dest="prefer_omnibus", action=argparse.BooleanOptionalAction, default=None)
     p.add_argument("--hide", dest="hide_contents", action=argparse.BooleanOptionalAction, default=None)
     p.add_argument("--shop", choices=["adlibris", "bokus", "sfbok", "bokborsen", "demo"])
@@ -100,7 +102,7 @@ def lookup_offers(shop: Shop, cfg: Config, sample: list[Candidate]) -> list[tupl
         except BudgetCapReached:
             log.warning("Reached max_shop_lookups (%d); continuing with what was found", cfg.max_shop_lookups)
             break
-        accepted = accept_listings(cand, raw, cfg.budget_sek)
+        accepted = accept_listings(cand, raw, cfg.budget_sek, cfg.min_condition)
         log.info("  %d raw listings, %d accepted", len(raw), len(accepted))
         if accepted:
             offers.append((cand, accepted))
@@ -175,7 +177,7 @@ def report(plan: Plan, cfg: Config, shop: Shop, seed: int, header: str, cart=Non
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     overrides = {k: getattr(args, k) for k in (
-        "budget_sek", "taste", "exclude_series", "min_rating", "max_volumes_per_series",
+        "budget_sek", "taste", "exclude_series", "min_rating", "max_volumes_per_series", "min_condition",
         "prefer_omnibus", "hide_contents", "shop")}
     try:
         cfg = load_config(args.config, overrides)

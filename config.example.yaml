@@ -8,6 +8,7 @@ language: English               # English only
 min_rating: 70                  # AniList average score, 0-100
 max_volumes_per_series: 10      # max volumes bought from any one series
 prefer_omnibus: true
+min_condition: minimal_wear     # second-hand copies (Bokbörsen): new|minimal_wear|very_good|good|acceptable|poor
 hide_contents: false            # true = surprise mode, full list goes to reveal.txt
 shop: adlibris                  # adlibris | bokus
 

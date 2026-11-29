@@ -10,7 +10,7 @@ import logging
 import re
 
 from .anilist import normalize_title
-from .models import Candidate, Listing, Stock
+from .models import Candidate, Condition, Listing, Stock
 
 log = logging.getLogger(__name__)
 
@@ -121,13 +121,25 @@ def enrich(listing: Listing) -> Listing:
     return listing.model_copy(update=upd) if upd else listing
 
 
-def reject_reason(candidate: Candidate, listing: Listing, budget_sek: float) -> str | None:
-    """Return why a listing is rejected, or None if it is acceptable."""
+def reject_reason(candidate: Candidate, listing: Listing, budget_sek: float,
+                  min_condition: Condition = Condition.MINIMAL_WEAR) -> str | None:
+    """Return why a listing is rejected, or None if it is acceptable.
+
+    A missing ISBN is accepted only "beyond reasonable doubt": the title must match
+    the series, the volume must be explicit (or the series is a one-shot), language
+    and print binding must be stated, and a licensed publisher must be named
+    (an ISBN-less, publisher-less copy could be a bootleg). A present but invalid
+    ISBN is always rejected.
+    """
     title_l = f" {listing.title.lower()} "
     if listing.stock != Stock.IN_STOCK:
         return f"not in stock ({listing.stock.value})"
-    if not isbn13_valid(listing.isbn):
-        return f"invalid/missing ISBN {listing.isbn!r}"
+    if listing.condition < min_condition:
+        return f"condition {listing.condition.name.lower()} below minimum {min_condition.name.lower()}"
+    if listing.isbn and not isbn13_valid(listing.isbn):
+        return f"invalid ISBN {listing.isbn!r}"
+    if not listing.isbn and not listing.publisher:
+        return "no ISBN and no publisher (can't rule out bootleg)"
     lang = (listing.language or "").lower()
     if not lang:
         return "language unknown"
@@ -159,19 +171,52 @@ def reject_reason(candidate: Candidate, listing: Listing, budget_sek: float) -> 
     return None
 
 
-def accept_listings(candidate: Candidate, listings: list[Listing], budget_sek: float) -> list[Listing]:
+def accept_listings(candidate: Candidate, listings: list[Listing], budget_sek: float,
+                    min_condition: Condition = Condition.MINIMAL_WEAR) -> list[Listing]:
     accepted: dict[str, Listing] = {}
     for raw in listings:
         lst = enrich(raw)
-        why = reject_reason(candidate, lst, budget_sek)
+        why = reject_reason(candidate, lst, budget_sek, min_condition)
         if why:
             log.info("  skip %-60s %s", lst.title[:60], why)
             continue
-        # dedupe by ISBN; then by (omnibus?, volume) keep cheapest
-        accepted.setdefault(lst.isbn, lst)
+        accepted.setdefault(lst.key, lst)
+    # per (edition type, volume, seller) keep the cheapest; different sellers stay as alternatives
     by_slot: dict[tuple, Listing] = {}
     for lst in accepted.values():
-        slot = (lst.is_omnibus, lst.is_box_set, lst.volume)
+        slot = (lst.is_omnibus, lst.is_box_set, lst.volume, lst.seller)
         if slot not in by_slot or lst.price_sek < by_slot[slot].price_sek:
             by_slot[slot] = lst
-    return sorted(by_slot.values(), key=lambda x: (x.is_box_set, x.is_omnibus, x.volume or 0))
+    return sorted(by_slot.values(), key=lambda x: (x.is_box_set, x.is_omnibus, x.volume or 0, x.price_sek))
+
+
+# Common Swedish/English condition wording -> Condition. Shops must still check
+# which words they actually use; unknown wording on a used copy is rejected.
+CONDITION_WORDS = [
+    (("ny", "new", "oläst", "unread", "nyskick", "as new", "like new", "som ny", "obegagnad"), Condition.MINIMAL_WEAR),
+    (("mycket gott", "very good", "mycket fint", "mycket bra", "fint skick", "lätt läst", "light wear", "lätt slitage",
+      "lätta bruksspår"), Condition.VERY_GOOD),
+    (("gott", "good", "bra skick", "välbehållen", "läst"), Condition.GOOD),
+    (("acceptabel", "acceptable", "slitage", "slitet", "nött", "fair", "worn"), Condition.ACCEPTABLE),
+    (("dåligt", "poor", "skadad", "damaged", "trasig"), Condition.POOR),
+]
+
+
+def parse_condition(text: str | None) -> Condition | None:
+    """Map a used copy's condition text to a Condition; None if unclear.
+
+    Longer phrases are matched first and consumed ("mycket gott" is not also read
+    as "gott"). If the text mentions several conditions ("gott skick, lätt slitage"),
+    the WORST one wins - the conservative reading.
+    """
+    if not text:
+        return None
+    t = f" {text.lower()} "
+    found: list[Condition] = []
+    phrases = sorted(((w, c) for words, c in CONDITION_WORDS for w in words), key=lambda x: -len(x[0]))
+    for w, cond in phrases:
+        pat = rf"(?<![\w]){re.escape(w)}(?![\w])"
+        if re.search(pat, t):
+            found.append(cond)
+            t = re.sub(pat, " ", t)
+    return min(found) if found else None

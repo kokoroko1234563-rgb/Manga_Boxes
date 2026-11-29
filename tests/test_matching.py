@@ -1,6 +1,6 @@
-from mangabox.matching import (accept_listings, enrich, isbn13_valid, parse_omnibus, parse_volume,
-                               reject_reason, title_matches)
-from mangabox.models import Candidate, Listing, Stock
+from mangabox.matching import (accept_listings, enrich, isbn13_valid, parse_condition, parse_omnibus,
+                               parse_volume, reject_reason, title_matches)
+from mangabox.models import Candidate, Condition, Listing, Stock
 from mangabox.shops.base import parse_sek
 
 ERASED = Candidate(anilist_id=1, title_romaji="Boku dake ga Inai Machi", title_english="Erased", volumes=9)
@@ -57,7 +57,7 @@ def test_rejections():
     assert "bootleg" in reject_reason(ERASED, mk("Erased, Vol. 1", isbn=ok, publisher=None), 600)
     assert "licensed" in reject_reason(ERASED, mk("Erased, Vol. 1", isbn=ok, publisher="Golden Dragon Prints"), 600)
     assert "light novel" in reject_reason(ERASED, mk("Erased, Vol. 1 (light novel)", isbn=ok), 600)
-    assert "ISBN" in reject_reason(ERASED, mk("Erased, Vol. 1", isbn="123"), 600)
+    assert "invalid ISBN" in reject_reason(ERASED, mk("Erased, Vol. 1", isbn="123"), 600)
     assert "unclear" in reject_reason(ERASED, mk("Erased", isbn=ok), 600)
     assert "too expensive" in reject_reason(ERASED, mk("Erased Complete Box Set", isbn=ok, price_sek=1899), 600)
     assert "match" in reject_reason(ERASED, mk("Erasure Tales, Vol. 1", isbn=ok), 600)
@@ -82,3 +82,39 @@ def test_parse_sek():
     assert parse_sek("SEK 99.00") == 99
     assert parse_sek("Frakt: 49:-") == 49
     assert parse_sek("") is None
+
+
+def test_condition_minimum_default_minimal_wear():
+    ok = "978-0-306-40615-7"
+    assert reject_reason(ERASED, mk("Erased, Vol. 1", isbn=ok, condition=Condition.MINIMAL_WEAR), 600) is None
+    assert "below minimum" in reject_reason(ERASED, mk("Erased, Vol. 1", isbn=ok, condition=Condition.VERY_GOOD), 600)
+    assert reject_reason(ERASED, mk("Erased, Vol. 1", isbn=ok, condition=Condition.GOOD), 600,
+                         min_condition=Condition.GOOD) is None
+
+
+def test_missing_isbn_beyond_reasonable_doubt():
+    # says it is Erased vol 2, English, print, licensed publisher -> fine without ISBN
+    assert reject_reason(ERASED, mk("Erased, Vol. 2", isbn=""), 600) is None
+    # no ISBN AND no publisher -> could be a bootleg
+    assert "bootleg" in reject_reason(ERASED, mk("Erased, Vol. 2", isbn="", publisher=None), 600)
+    # no ISBN and no explicit volume -> unclear
+    assert "unclear" in reject_reason(ERASED, mk("Erased", isbn=""), 600)
+    # no ISBN, language not stated -> unclear
+    assert "language" in reject_reason(ERASED, mk("Erased, Vol. 2", isbn="", language=None), 600)
+
+
+def test_same_book_from_two_sellers_kept_as_alternatives():
+    a = mk("Erased, Vol. 1", isbn="", url="u1", seller="A", condition=Condition.MINIMAL_WEAR)
+    b = mk("Erased, Vol. 1", isbn="", url="u2", seller="B", condition=Condition.MINIMAL_WEAR)
+    out = accept_listings(ERASED, [a, b], 600)
+    assert {x.seller for x in out} == {"A", "B"}
+
+
+def test_parse_condition_is_conservative():
+    assert parse_condition("Nyskick") == Condition.MINIMAL_WEAR
+    assert parse_condition("Som ny, oläst") == Condition.MINIMAL_WEAR
+    assert parse_condition("Mycket gott skick") == Condition.VERY_GOOD
+    assert parse_condition("Gott skick, lätt slitage") == Condition.GOOD
+    assert parse_condition("Slitet omslag") == Condition.ACCEPTABLE
+    assert parse_condition("okänt") is None
+    assert parse_condition(None) is None

@@ -75,7 +75,7 @@ mangabox --shop demo run                  # try the whole flow on the fake local
 
 Global options (they go **before** the command): `-c/--config`, `--seed`,
 `--budget`, `--taste`, `--exclude` (repeatable), `--min-rating`,
-`--max-volumes`, `--omnibus/--no-omnibus`, `--hide/--no-hide`, `--shop`, `-v`.
+`--max-volumes`, `--min-condition`, `--omnibus/--no-omnibus`, `--hide/--no-hide`, `--shop`, `-v`.
 `run` options: `--dry-run`, `--headless` and `--close-browser` (the last two
 are for testing).
 
@@ -96,6 +96,7 @@ Every step is logged to `mangabox.log`.
 | `min_rating` | minimum AniList average score (default 70) |
 | `max_volumes_per_series` | max volumes bought from any one series (default 10) |
 | `prefer_omnibus` | use omnibus editions when a series has them |
+| `min_condition` | worst acceptable condition for second-hand copies: `new`, `minimal_wear` (default), `very_good`, `good`, `acceptable`, `poor` |
 | `hide_contents` | surprise mode: print only counts/total/average score; full list goes to `reveal.txt` |
 | `shop` | `adlibris` \| `bokus` \| `sfbok` \| `bokborsen` \| `demo` |
 | `shipping` | optional `{cost_sek: 49, free_threshold_sek: 449}` to set or override a shop's shipping |
@@ -119,16 +120,23 @@ Higurashi. Words it doesn't understand are logged as a warning and ignored.
 2. **Shop lookup** (`shops/*`, `matching.py`): each sampled series is searched
    at the shop until there's enough variety. The shop only *extracts* listings;
    `matching.py` accepts a listing only if it is in stock, English, a print
-   edition, has a valid ISBN, comes from a known licensed English publisher
-   (otherwise it's a possible bootleg), isn't a light novel, has a title that
+   edition, is at least `min_condition`, comes from a known licensed English
+   publisher (otherwise it's a possible bootleg), isn't a light novel, has a title that
    starts with the series title, and has a clear volume number. Box sets need to
-   be affordable.
+   be affordable. An ISBN that's present must be valid. A missing ISBN is
+   accepted only beyond reasonable doubt: the title, volume, English language,
+   print binding and a licensed publisher must all be stated.
 3. **Selection** (`selector.py`): each series gets a track of consecutive
-   volumes starting at vol 1 / omnibus 1. Series without a starter in stock are
-   skipped. A randomised greedy (repeated 300×) adds starters, then extends
-   series by best price per volume, recomputing shipping against the
-   free-shipping threshold at every step. The kept plan is the best by
-   budget use, then number of series, then number of volumes.
+   volumes starting at vol 1 / omnibus 1. Each volume can have alternative
+   offers, for example from different marketplace sellers. Series without a
+   starter in stock are skipped. Shipping is calculated for the whole basket:
+   the shop's flat rate and free-shipping threshold, or each marketplace
+   seller's own rule. A randomised greedy (repeated 300×) adds starters, then
+   keeps adding the offer with the best *marginal* cost per volume, meaning
+   price plus the change in shipping. So a seller you already buy from beats
+   a new seller who would add another shipping fee. A third of the rounds
+   start by filling from one seller with a large collection. The kept plan is
+   the best by number of series, then number of volumes, then cheapest total.
 4. **Cart** (`cart.py`): Playwright adds each item, opens the cart, and reads
    the lines and total back from the page. Unavailable items are dropped
    (together with any later volumes of that series). If the page total is over
@@ -143,9 +151,10 @@ Higurashi. Words it doesn't understand are logged as a warning and ignored.
 pytest -q
 ```
 
-36 tests: taste parsing, exclusions, listing matching rules, selection
+45 tests: taste parsing, exclusions, listing matching rules, selection
 (budget never exceeded, shipping and threshold handling, omnibus preference,
-starter-first, volume caps, seeding), and Playwright integration tests against
+starter-first, volume caps, seeding, per-seller shipping and choosing one
+seller's collection over scattered cheaper copies, condition and missing-ISBN rules), and Playwright integration tests against
 the demo shop (sold-out-in-cart repair, price-rise repair, payment guard,
 selector-failure reporting, bot-wall stop).
 
@@ -169,7 +178,12 @@ selector-failure reporting, bot-wall stop).
      every `goto`;
    - set `free_shipping_threshold_sek`, `shipping_cost_sek` and extend
      `forbidden_url_patterns` with the shop's real payment/confirm URLs;
-   - set `verified = True` only after it has worked against the live site.
+   - set `verified = True` only after it has worked against the live site;
+   - **marketplaces** (Bokbörsen): set `marketplace = True`, fill each
+     `Listing.seller`, `seller_shipping` (`SellerShipping(first_item,
+     per_extra_item, free_from)`) and `condition` (`matching.parse_condition`
+     helps, but check the site's real wording), and make `CartLine.key` equal
+     `Listing.key`.
 4. Register the class in `mangabox/shops/__init__.py` and add its name to the
    `shop` choices in `config.py` and `cli.py`.
 5. Run `mangabox --shop <name> run --dry-run -v` and check `mangabox.log` to see

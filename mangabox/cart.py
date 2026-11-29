@@ -18,7 +18,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from .models import Plan
-from .selector import ShippingFn, without, worst_value_pick
+from .selector import ShippingFn, make_plan, without, worst_value_pick
 from .shops.base import BlockedError, CartState, SelectorError, Shop
 
 log = logging.getLogger(__name__)
@@ -70,9 +70,10 @@ def fill_cart(shop: Shop, plan: Plan, shipping: ShippingFn, budget: float, *, he
             for i, pick in enumerate(plan.picks):
                 if i:
                     time.sleep(delay_s)
-                log.info("Adding %s (%s)", pick.listing.title, pick.listing.isbn)
+                seller = f" from {pick.listing.seller}" if pick.listing.seller else ""
+                log.info("Adding %s (%s)%s", pick.listing.title, pick.listing.key, seller)
                 if not shop.add_to_cart(page, pick.listing):
-                    unavailable.add(pick.listing.isbn)
+                    unavailable.add(pick.listing.key)
                     result.messages.append(f"Not purchasable: {pick.listing.title}")
             if unavailable:
                 current = without(current, unavailable, shipping)
@@ -83,20 +84,20 @@ def fill_cart(shop: Shop, plan: Plan, shipping: ShippingFn, budget: float, *, he
                 shop.open_cart(page)
                 state = shop.read_cart(page)
                 result.cart = state
-                desired = {pk.listing.isbn for pk in current.picks}
-                in_cart = {ln.isbn: ln for ln in state.lines if ln.isbn}
-                bad = {isbn for isbn, ln in in_cart.items() if not ln.available and isbn in desired}
-                bad |= {isbn for isbn in desired if isbn not in in_cart}
+                desired = {pk.listing.key for pk in current.picks}
+                in_cart = {ln.key: ln for ln in state.lines if ln.key}
+                bad = {k for k, ln in in_cart.items() if not ln.available and k in desired}
+                bad |= {k for k in desired if k not in in_cart}
                 if bad:
-                    for isbn in bad:
-                        t = next(pk.listing.title for pk in current.picks if pk.listing.isbn == isbn)
+                    for k in bad:
+                        t = next(pk.listing.title for pk in current.picks if pk.listing.key == k)
                         result.messages.append(f"Unavailable in cart, dropped: {t}")
                     current = without(current, bad, shipping)
                 # remove anything in the cart that is no longer planned (dropped items + their later volumes)
-                keep = {pk.listing.isbn for pk in current.picks}
-                stray = [ln for isbn, ln in in_cart.items() if isbn not in keep]
+                keep = {pk.listing.key for pk in current.picks}
+                stray = [ln for k, ln in in_cart.items() if k not in keep]
                 for ln in stray:
-                    lst = next((pk.listing for pk in plan.picks if pk.listing.isbn == ln.isbn), None)
+                    lst = next((pk.listing for pk in plan.picks if pk.listing.key == ln.key), None)
                     if lst:
                         log.info("Removing from cart: %s", ln.title)
                         shop.remove_from_cart(page, lst)
@@ -104,11 +105,10 @@ def fill_cart(shop: Shop, plan: Plan, shipping: ShippingFn, budget: float, *, he
                 if stray:
                     continue  # re-read the cart after edits
                 # update planned prices with what the cart says
-                prices = {isbn: ln.price_sek / max(1, ln.quantity) for isbn, ln in in_cart.items()}
+                prices = {k: ln.price_sek / max(1, ln.quantity) for k, ln in in_cart.items()}
                 picks = [pk.model_copy(update={"listing": pk.listing.model_copy(
-                    update={"price_sek": prices.get(pk.listing.isbn, pk.listing.price_sek)})}) for pk in current.picks]
-                items_total = round(sum(pk.listing.price_sek for pk in picks), 2)
-                current = Plan(picks=picks, items_total=items_total, shipping=shipping(items_total), budget=budget)
+                    update={"price_sek": prices.get(pk.listing.key, pk.listing.price_sek)})}) for pk in current.picks]
+                current = make_plan(picks, shipping, budget)
                 page_total = state.grand_total
                 if page_total is None and state.items_total is not None:
                     page_total = state.items_total + (state.shipping or 0)
@@ -123,7 +123,7 @@ def fill_cart(shop: Shop, plan: Plan, shipping: ShippingFn, budget: float, *, he
                         break
                     result.messages.append(f"Over budget ({page_total:.0f} > {budget:.0f}); dropping {worst.listing.title}")
                     shop.remove_from_cart(page, worst.listing)
-                    current = without(current, {worst.listing.isbn}, shipping)
+                    current = without(current, {worst.listing.key}, shipping)
                     continue
                 if any(ln.quantity != 1 for ln in in_cart.values()):
                     result.messages.append("Some cart lines have quantity != 1; please check the cart.")

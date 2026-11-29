@@ -47,7 +47,7 @@ def test_happy_path_cart_matches_plan(shop):
     res = run(shop, plan, 500)
     assert res.ok, res.messages
     assert res.cart.grand_total == plan.grand_total
-    assert {l.isbn for l in res.cart.lines} == {p.listing.isbn for p in plan.picks}
+    assert {l.key for l in res.cart.lines} == {p.listing.key for p in plan.picks}
 
 
 def test_item_unavailable_in_cart_is_dropped_with_later_volumes(shop):
@@ -69,7 +69,7 @@ def test_item_unavailable_in_cart_is_dropped_with_later_volumes(shop):
     assert all(p.candidate.anilist_id != victim[0].anilist_id for p in res.plan.picks)
     assert any("Unavailable" in m for m in res.messages)
     assert res.cart.grand_total <= 700
-    assert {l.isbn for l in res.cart.lines} == {p.listing.isbn for p in res.plan.picks}
+    assert {l.key for l in res.cart.lines} == {p.listing.key for p in res.plan.picks}
 
 
 def test_price_increase_over_budget_drops_worst_value(shop):

@@ -7,6 +7,8 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, Field, field_validator
 
+from .models import Condition
+
 
 class Config(BaseModel):
     budget_sek: float = Field(gt=0, description="Total budget including shipping, SEK")
@@ -16,6 +18,9 @@ class Config(BaseModel):
     min_rating: int = Field(default=70, ge=0, le=100)
     max_volumes_per_series: int = Field(default=10, ge=1)
     prefer_omnibus: bool = False
+    # worst acceptable condition for second-hand copies (marketplaces such as Bokbörsen):
+    # new | minimal_wear | very_good | good | acceptable | poor
+    min_condition: Condition = Condition.MINIMAL_WEAR
     hide_contents: bool = False
     shop: Literal["adlibris", "bokus", "sfbok", "bokborsen", "demo"] = "adlibris"
 
@@ -32,6 +37,14 @@ class Config(BaseModel):
     max_cart_retries: int = Field(default=4, ge=0)
     # Override/declare shop shipping: {cost_sek: 49, free_threshold_sek: 449}
     shipping: dict[str, float] | None = None
+
+    @field_validator("min_condition", mode="before")
+    @classmethod
+    def _parse_condition(cls, v):
+        try:
+            return Condition.parse(v)
+        except (KeyError, ValueError):
+            raise ValueError(f"min_condition must be one of: {', '.join(c.name.lower() for c in Condition)}") from None
 
     @field_validator("language")
     @classmethod

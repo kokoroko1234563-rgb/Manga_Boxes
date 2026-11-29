@@ -2,7 +2,7 @@
 
 A shop plug-in does three things:
   1. search(candidate)          -> raw Listing objects (extraction only; matching.py decides)
-  2. shipping_for(items_total)  -> shipping cost in SEK
+  2. shipping_for(listings)     -> shipping for a whole basket in SEK (per seller on marketplaces)
   3. cart operations on a Playwright Page: add_to_cart, open_cart, read_cart, remove_from_cart
 
 Safety rules enforced here for every shop:
@@ -81,7 +81,7 @@ def looks_blocked(status: int | None, html: str, title: str = "") -> str | None:
 
 @dataclass
 class CartLine:
-    isbn: str | None
+    key: str | None  # must equal Listing.key of the planned offer
     title: str
     price_sek: float
     quantity: int = 1
@@ -168,6 +168,8 @@ class Shop(ABC):
     base_url: str = ""
     #: set True only after selectors were checked against the live site
     verified: bool = False
+    #: True when independent sellers each set their own shipping (e.g. Bokbörsen)
+    marketplace: bool = False
     #: free shipping threshold and flat shipping cost (SEK); None = unknown -> refuse to plan
     free_shipping_threshold_sek: float | None = None
     shipping_cost_sek: float | None = None
@@ -194,15 +196,37 @@ class Shop(ABC):
             raise NotVerifiedError(
                 f"The {self.display_name} plug-in has not been verified against the live site yet, "
                 "so it has no selectors. See README: 'Adding or finishing a shop'.")
-        if self.shipping_cost_sek is None or self.free_shipping_threshold_sek is None:
+        if not self.marketplace and (self.shipping_cost_sek is None or self.free_shipping_threshold_sek is None):
             raise ShopError(f"Shipping for {self.display_name} is unknown; set shipping in config.yaml.")
 
-    def shipping_for(self, items_total: float) -> float:
-        if self.shipping_cost_sek is None or self.free_shipping_threshold_sek is None:
-            raise ShopError("shipping unknown")
-        if items_total <= 0:
-            return 0.0
-        return 0.0 if items_total >= self.free_shipping_threshold_sek else self.shipping_cost_sek
+    def shipping_for(self, listings: list[Listing]) -> float:
+        """Shipping for a whole basket.
+
+        Items sold by the shop itself (seller None) use the shop's flat rate and
+        free-shipping threshold. Marketplace items are grouped per seller and each
+        seller's own SellerShipping rule is applied, so every extra seller adds its
+        own shipping.
+        """
+        groups: dict[str | None, list[Listing]] = {}
+        for lst in listings:
+            groups.setdefault(lst.seller, []).append(lst)
+        total = 0.0
+        for seller, items in groups.items():
+            items_total = sum(i.price_sek for i in items)
+            if seller is None:
+                if self.shipping_cost_sek is None or self.free_shipping_threshold_sek is None:
+                    raise ShopError("shipping unknown")
+                if items_total > 0 and items_total < self.free_shipping_threshold_sek:
+                    total += self.shipping_cost_sek
+            else:
+                rule = items[0].seller_shipping
+                if rule is None:
+                    raise ShopError(f"shipping for seller {seller!r} unknown")
+                total += rule.cost(items_total, len(items))
+        return round(total, 2)
+
+    def seller_label(self, seller: str | None) -> str:
+        return seller or self.display_name
 
     # ---------- lookup ----------
     @abstractmethod

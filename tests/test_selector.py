@@ -8,8 +8,17 @@ from mangabox.selector import build_track, select, without, worst_value_pick
 SHIP, FREE = 49.0, 449.0
 
 
-def ship(total: float) -> float:
-    return 0.0 if total <= 0 or total >= FREE else SHIP
+def ship(listings) -> float:
+    """Single-shop rule; marketplace sellers (seller set) use their own rule."""
+    own = sum(l.price_sek for l in listings if l.seller is None)
+    cost = 0.0 if own <= 0 or own >= FREE else SHIP
+    sellers = {}
+    for l in listings:
+        if l.seller:
+            sellers.setdefault(l.seller, []).append(l)
+    for items in sellers.values():
+        cost += items[0].seller_shipping.cost(sum(i.price_sek for i in items), len(items))
+    return cost
 
 
 def cand(i: int, score: int = 80, volumes: int | None = 10) -> Candidate:
@@ -40,7 +49,7 @@ def test_never_exceeds_budget_including_shipping():
         for seed in range(5):
             p = run(offers, budget, seed=seed)
             assert p.grand_total <= budget
-            assert p.shipping == ship(p.items_total)
+            assert p.shipping == ship([pk.listing for pk in p.picks])
 
 
 def test_shipping_added_below_threshold():
@@ -106,20 +115,20 @@ def test_max_volumes_per_series():
     assert len(p.picks) == 3
     c = cand(1)
     t = build_track(c, [lst(1, 299, omnibus=3), lst(2, 299, omnibus=3)], True, 4)
-    assert len(t.items) == 1  # second omnibus would make 6 volumes > 4
+    assert len(t.slots) == 1  # second omnibus would make 6 volumes > 4
 
 
 def test_one_shot_counts_as_starter():
     c = cand(1, volumes=1)
     l = lst(None, 150)
     t = build_track(c, [l], False, 10)
-    assert t and t.items[0].volume == 1
+    assert t and t.slots[0][0].volume == 1
 
 
 def test_affordable_box_set_used_when_no_singles():
     c = cand(1, volumes=4)
     t = build_track(c, [lst(None, 400, box=True)], False, 10)
-    assert t.kind == "box" and t.items[0].volumes_covered == 4
+    assert t.kind == "box" and t.slots[0][0].volumes_covered == 4
 
 
 def test_seed_is_reproducible_and_seeds_differ():
@@ -142,7 +151,7 @@ def test_worst_value_only_removes_last_volume_of_a_series():
     p = run(offers, budget=1000)
     w = worst_value_pick(p)
     assert w.candidate.anilist_id == 2  # 180/vol is worst
-    p2 = without(p, {w.listing.isbn}, ship)
+    p2 = without(p, {w.listing.key}, ship)
     w2 = worst_value_pick(p2)
     assert w2.candidate.anilist_id == 1 and w2.position == 2  # vol 3, not vol 1
 
@@ -150,6 +159,60 @@ def test_worst_value_only_removes_last_volume_of_a_series():
 def test_without_drops_later_volumes_too():
     p = run([series(1, n=4, price=100)], budget=1000)
     vol2 = next(pk for pk in p.picks if pk.listing.volume == 2)
-    p2 = without(p, {vol2.listing.isbn}, ship)
+    p2 = without(p, {vol2.listing.key}, ship)
     assert [pk.listing.volume for pk in p2.picks] == [1]
     assert p2.shipping == SHIP
+
+
+# ---------- marketplaces (several sellers, each with own shipping) ----------
+from mangabox.models import SellerShipping
+
+
+def mlst(vol, price, seller, first=59.0, extra=10.0, free_from=None):
+    l = lst(vol, price)
+    return l.model_copy(update={"seller": seller,
+                                "seller_shipping": SellerShipping(first_item=first, per_extra_item=extra,
+                                                                  free_from=free_from)})
+
+
+def test_marketplace_shipping_is_per_seller():
+    a1, a2, b1 = mlst(1, 100, "A"), mlst(1, 100, "A"), mlst(1, 100, "B")
+    assert ship([a1, a2]) == 59 + 10
+    assert ship([a1, b1]) == 59 + 59
+
+
+def test_prefers_one_seller_with_a_good_collection():
+    # Seller A has vol 1 of five series at 100; seller B the same books at 90 each.
+    # With 59 kr shipping per seller and 10 per extra item, mixing sellers is worse
+    # than staying with one. The plan must come from a single seller.
+    offers = []
+    for i in range(1, 6):
+        offers.append((cand(i), [mlst(1, 100, "A"), mlst(1, 90, "B")]))
+    p = run(offers, budget=600)
+    assert len({pk.listing.seller for pk in p.picks}) == 1
+    assert len(p.picks) == 5 and p.picks[0].listing.seller == "B"
+    assert p.grand_total == 5 * 90 + 59 + 4 * 10
+
+
+def test_collection_seller_beats_cheaper_scattered_sellers():
+    # Seller C stocks all five series at 105. Each series is also 85 at a different
+    # one-off seller (5 sellers => 5 x 59 shipping). One seller is the better deal.
+    offers = [(cand(i), [mlst(1, 105, "C"), mlst(1, 85, f"solo{i}")]) for i in range(1, 6)]
+    p = run(offers, budget=700)
+    assert {pk.listing.seller for pk in p.picks} == {"C"}
+    assert len(p.picks) == 5
+
+
+def test_multiple_sellers_when_budget_allows_and_it_pays_off():
+    # Two sellers each have different series; a big budget should use both.
+    offers = [(cand(i), [mlst(1, 100, "A")]) for i in range(1, 4)] + \
+             [(cand(i), [mlst(1, 100, "B")]) for i in range(4, 7)]
+    p = run(offers, budget=800)
+    assert {pk.listing.seller for pk in p.picks} == {"A", "B"}
+    assert len(p.picks) == 6 and p.grand_total <= 800
+
+
+def test_seller_free_shipping_threshold_counts():
+    offers = [(cand(i), [mlst(1, 100, "A", free_from=300)]) for i in range(1, 5)]
+    p = run(offers, budget=400)
+    assert len(p.picks) == 4 and p.shipping == 0
