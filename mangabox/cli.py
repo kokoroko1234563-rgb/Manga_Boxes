@@ -46,7 +46,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-volumes", dest="max_volumes_per_series", type=int)
     p.add_argument("--omnibus", dest="prefer_omnibus", action=argparse.BooleanOptionalAction, default=None)
     p.add_argument("--hide", dest="hide_contents", action=argparse.BooleanOptionalAction, default=None)
-    p.add_argument("--shop", choices=["adlibris", "bokus", "sfbok", "demo"])
+    p.add_argument("--shop", choices=["adlibris", "bokus", "sfbok", "bokborsen", "demo"])
     p.add_argument("-v", "--verbose", action="store_true")
     sub = p.add_subparsers(dest="command")
     sub.add_parser("candidates", help="Stage 1 only: show AniList candidates")

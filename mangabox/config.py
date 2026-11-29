@@ -17,7 +17,7 @@ class Config(BaseModel):
     max_volumes_per_series: int = Field(default=10, ge=1)
     prefer_omnibus: bool = False
     hide_contents: bool = False
-    shop: Literal["adlibris", "bokus", "sfbok", "demo"] = "adlibris"
+    shop: Literal["adlibris", "bokus", "sfbok", "bokborsen", "demo"] = "adlibris"
 
     # Advanced knobs (optional in config.yaml)
     mainstream_popularity: int = Field(default=30_000, description="AniList popularity at/above which a title counts as mainstream")

@@ -7,10 +7,11 @@ can review and pay yourself.
 
 > **Status:** the pipeline, selection logic, cart automation and a local demo
 > shop are complete and tested. **No real shop is implemented yet.** Adlibris,
-> Bokus and Science Fiction Bokhandeln are registered but refuse to run until
+> Bokus, Science Fiction Bokhandeln and Bokbörsen are registered but refuse to run until
 > their selectors have been written from their real pages. From a cloud
 > server, Adlibris answered every request (including `robots.txt`) with a
-> Vercel bot checkpoint, so it has to be inspected from a home connection.
+> Vercel bot checkpoint and Bokbörsen with a CloudFront "403 Request blocked",
+> so they have to be inspected from a home connection.
 > See [Adding or finishing a shop](#adding-or-finishing-a-shop).
 
 ## Hard safety rules (built in)
@@ -96,7 +97,7 @@ Every step is logged to `mangabox.log`.
 | `max_volumes_per_series` | max volumes bought from any one series (default 10) |
 | `prefer_omnibus` | use omnibus editions when a series has them |
 | `hide_contents` | surprise mode: print only counts/total/average score; full list goes to `reveal.txt` |
-| `shop` | `adlibris` \| `bokus` \| `sfbok` \| `demo` |
+| `shop` | `adlibris` \| `bokus` \| `sfbok` \| `bokborsen` \| `demo` |
 | `shipping` | optional `{cost_sek: 49, free_threshold_sek: 449}` to set or override a shop's shipping |
 | `mainstream_popularity` | AniList popularity at which a title counts as "mainstream" (default 30000) |
 | `candidate_pool_size`, `max_shop_lookups`, `request_delay_s`, `cache_ttl_hours`, `max_cart_retries` | tuning |
